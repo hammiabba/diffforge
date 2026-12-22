@@ -25,7 +25,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from OCP.BRep import BRep_Builder
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools
+from OCP.GProp import GProp_GProps
 from OCP.TopoDS import TopoDS_Shape
 from OCP.TopTools import TopTools_FormatVersion
 
@@ -78,7 +80,7 @@ class Repo:
 
     def commit_assembly(self, assembly: Assembly, message: str) -> Commit:
         # Identical instances share one definition; describe it once.
-        parts_by_definition: dict[str, str] = {}
+        parts_by_definition: dict[str, tuple[str, list[float]]] = {}
         root_hashes = [self._write_node(assembly, i, parts_by_definition) for i in assembly.roots]
         tree = model.tree_hash(root_hashes)
         self._write_json(tree, model.tree_to_json(root_hashes))
@@ -96,17 +98,17 @@ class Repo:
         self._set_ref(MAIN, commit_id)
         return model.commit_from_json(commit_id, data)
 
-    def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict[str, str]) -> str:
+    def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict) -> str:
         instance = assembly.instances[instance_id]
         children = [self._write_node(assembly, c, parts_by_definition) for c in instance.children]
-        part_ref = None
+        part_ref, centroid = None, None
         if instance.is_leaf:
             if instance.definition not in parts_by_definition:
-                parts_by_definition[instance.definition] = self._store_part(instance)
-            part_ref = parts_by_definition[instance.definition]
+                parts_by_definition[instance.definition] = (self._store_part(instance), _centroid(instance.shape))
+            part_ref, centroid = parts_by_definition[instance.definition]
 
         transform = instance.transform.tolist()
-        node = (part_ref, instance.name, transform, instance.material, instance.has_density, children)
+        node = (part_ref, instance.name, transform, instance.material, instance.has_density, centroid, children)
         address = model.node_hash(*node)
         self._write_json(address, model.node_to_json(*node))
         return address
@@ -173,6 +175,7 @@ class Repo:
                 children=children,
                 material=data["material"],
                 has_density=data["has_density"],
+                centroid=None if data["centroid"] is None else tuple(data["centroid"]),
             )
             return instance_id
 
@@ -232,6 +235,13 @@ class Repo:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(commit_id + "\n")
         os.replace(tmp, path)
+
+
+def _centroid(shape: TopoDS_Shape) -> list[float]:
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props)
+    c = props.CentreOfMass()
+    return [c.X(), c.Y(), c.Z()]
 
 
 def _git_author(cwd: Path) -> str:

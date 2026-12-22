@@ -49,6 +49,11 @@ class AssemblyNode:
     children: tuple[int, ...]
     material: str | None
     has_density: bool  # the file gives a density for the material
+    # Part centroid in this instance's own definition frame, mm; None for
+    # subassemblies. A PartRecord can be shared by exports that drew the
+    # part in different local frames, so placing the part in the world
+    # needs this instance's centroid, not one taken from the PartRecord.
+    centroid: tuple[float, float, float] | None
 
 
 @dataclass(frozen=True)
@@ -115,7 +120,13 @@ def part_from_json(data: dict) -> PartRecord:
 
 
 def node_hash(
-    part_ref: str | None, name: str, transform, material: str | None, has_density: bool, child_hashes: list[str]
+    part_ref: str | None,
+    name: str,
+    transform,
+    material: str | None,
+    has_density: bool,
+    centroid,
+    child_hashes: list[str],
 ) -> str:
     payload = {
         "type": "node",
@@ -124,12 +135,13 @@ def node_hash(
         "transform": quantize_transform(transform),
         "material": material,
         "has_density": has_density,
+        "centroid": None if centroid is None else [round(float(v) / TRANSLATION_QUANTUM_MM) for v in centroid],
         "children": sorted(child_hashes),
     }
     return sha256(canonical_json(payload))
 
 
-def node_to_json(part_ref, name, transform, material, has_density, child_hashes: list[str]) -> dict:
+def node_to_json(part_ref, name, transform, material, has_density, centroid, child_hashes: list[str]) -> dict:
     return {
         "type": "node",
         "part_ref": part_ref,
@@ -137,6 +149,7 @@ def node_to_json(part_ref, name, transform, material, has_density, child_hashes:
         "transform": [[float(v) for v in row] for row in transform],
         "material": material,
         "has_density": has_density,
+        "centroid": None if centroid is None else [float(v) for v in centroid],
         "children": sorted(child_hashes),
     }
 

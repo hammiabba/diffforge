@@ -196,7 +196,7 @@ step ends with something runnable and a test.
      version, no triangulation), addressed by the sha256 of its bytes.
    - Tree: one node object per instance, addressed by a Merkle hash over
      part_ref, name, quantized transform, material (name and whether a
-     density is given) and the sorted child
+     density is given), quantized own-frame centroid and the sorted child
      hashes, so export order doesn't change it. The tree object lists the
      sorted root node hashes; `Commit.tree` is its hash.
    - Objects are written once, read-only, and never modified. When an
@@ -262,6 +262,13 @@ AssemblyNode   (one per instance; part of the tree hash)
   children      [instance_id]
   material      optional, as exported: name, and whether the file gives
                 a density. Lives here only, like the name.
+  centroid      leaf parts only: the part's centroid in this instance's
+                own definition frame, mm. A PartRecord can be shared by
+                exports that drew the part in different local frames
+                (the Fusion test part has its corner at the origin, its
+                CadQuery rebuild is centred), so the world position used
+                for matching is world transform x this centroid, never a
+                centroid taken from the shared PartRecord.
 
 PartRecord     (immutable; geometry only; stored once per unique
                fingerprint, so the same shape in two materials is one
