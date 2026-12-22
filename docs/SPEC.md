@@ -283,6 +283,9 @@ step ends with something runnable and a test.
        Limitation: that assumes an edited part keeps its definition
        frame, true within one CAD tool but not guaranteed across
        exporters.
+     - geometry_changed: the descriptors differ beyond the
+       `mismatches()` tolerance on any field other than face and edge
+       counts, which never decide "changed" on their own.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern
@@ -356,6 +359,9 @@ ChangeRecord   (diff output; not stored in commits)
                 moved: {distance_mm, direction (unit vector, null when
                   the distance is below tolerance), rotation_deg (null
                   when orientation is undefined)}
+                geometry_changed: {fields, volume_delta, area_delta,
+                  cylinder_radii: {removed: [...], added: [...]}}
+                  (distinct radii, not face-to-face hole matching)
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).

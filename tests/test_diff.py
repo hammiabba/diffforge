@@ -1,15 +1,19 @@
 """Semantic diff (spec step 5, part B): one ChangeRecord per changed attribute."""
 
+import dataclasses
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
 from fixtures.make_drive_plate import INCH_FILE, MM_FILE
-from fixtures.make_diff_cases import BLOCK_MOVE, BRACKET_TURN_DEG
+from fixtures.make_diff_cases import BLOCK_MOVE, BLOCK_RESHAPED, BLOCK_SIZE, BRACKET_TURN_DEG
 from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_match_cases import FILES as CASES
+from fixtures.make_parts import FILES
 
+from diffforge.descriptors import describe
 from diffforge.diff import diff
+from diffforge.ingest import load_assembly
 from diffforge.store import Repo
 
 
@@ -79,3 +83,30 @@ def test_moved_record_reports_distance_and_direction(repo):
     # The block grew taller, which reorders its principal axes; the
     # placement, not the shape-derived frame, shows it was not turned.
     assert moved.detail["rotation_deg"] == pytest.approx(0.0, abs=1e-6)
+
+
+# --- geometry_changed -------------------------------------------------------
+
+
+def test_part_moved_and_reshaped_gives_two_records(repo):
+    records = _diff(repo, DIFF["base"], DIFF["moved_reshaped"])
+    assert sorted(r.kind for r in records) == ["geometry_changed", "moved"]
+    assert len({(r.before_ref, r.after_ref) for r in records}) == 1  # one part
+
+    (changed,) = _by_kind(records, "geometry_changed")
+    (x, y, z), (_, _, z2) = BLOCK_SIZE, BLOCK_RESHAPED
+    assert changed.detail["volume_delta"] == pytest.approx(x * y * (z2 - z))
+    assert changed.detail["area_delta"] == pytest.approx(2 * (x + y) * (z2 - z))
+    assert changed.detail["cylinder_radii"] == {"removed": [], "added": []}
+    assert "volume" in changed.detail["fields"]
+
+
+def test_face_and_edge_counts_alone_never_change_geometry():
+    from diffforge.diff import _geometry_differences
+    from diffforge.match import Leaf
+
+    d = describe(load_assembly(FILES["l_bracket"]).instances[0])
+    pose = tuple(map(tuple, np.eye(4)))
+    a = Leaf(0, "x", "p", d, pose, pose)
+    b = Leaf(1, "x", "q", dataclasses.replace(d, face_count=d.face_count + 2, edge_count=d.edge_count + 4), pose, pose)
+    assert _geometry_differences(a, b) == []

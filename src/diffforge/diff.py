@@ -12,7 +12,7 @@ import dataclasses
 
 import numpy as np
 
-from diffforge.descriptors import mismatches
+from diffforge.descriptors import ABS_TOL, REL_TOL, mismatches, unique_radii
 from diffforge.match import Leaf, leaves, match
 from diffforge.model import ChangeRecord
 from diffforge.pose import placement_rotation_deg, rotation_deg
@@ -43,12 +43,32 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
 def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
     """Records for the attributes that differ between two matched instances."""
     records = []
-    reshaped = bool(_geometry_differences(a, b))
-    distance, direction, rotation = _motion(a, b, reshaped)
+    differences = _geometry_differences(a, b)
+    distance, direction, rotation = _motion(a, b, reshaped=bool(differences))
     if distance > MOVE_TOL_MM or (rotation is not None and rotation > ROTATION_TOL_DEG):
         detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation}
         records.append(ChangeRecord("moved", a.instance_id, b.instance_id, detail))
+    if differences:
+        records.append(ChangeRecord("geometry_changed", a.instance_id, b.instance_id, _geometry_detail(a, b, differences)))
     return records
+
+
+def _geometry_detail(a: Leaf, b: Leaf, differences: list[str]) -> dict:
+    da, db = a.descriptors, b.descriptors
+    before, after = unique_radii(da.cylinder_radii), unique_radii(db.cylinder_radii)
+    return {
+        "fields": differences,
+        "volume_delta": db.volume - da.volume,
+        "area_delta": db.surface_area - da.surface_area,
+        # Distinct radii only: which cylindrical face became which is not
+        # tracked (face-level hole matching is a stretch goal).
+        "cylinder_radii": {"removed": _missing(before, after), "added": _missing(after, before)},
+    }
+
+
+def _missing(radii: list[float], other: list[float]) -> list[float]:
+    """Radii in `radii` with no match in `other`."""
+    return [r for r in radii if not any(np.isclose(r, s, rtol=REL_TOL, atol=ABS_TOL) for s in other)]
 
 
 def _geometry_differences(a: Leaf, b: Leaf) -> list[str]:

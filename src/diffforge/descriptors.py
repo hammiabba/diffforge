@@ -298,6 +298,16 @@ def _count(shape: TopoDS_Shape, kind) -> int:
     return found.Extent()
 
 
+def unique_radii(radii: tuple[float, ...]) -> list[float]:
+    """Distinct radii, ascending. A cylinder written as two half faces by
+    one kernel and as one face by another gives the same list."""
+    out: list[float] = []
+    for r in sorted(radii):
+        if not out or not np.isclose(r, out[-1], rtol=REL_TOL, atol=ABS_TOL):
+            out.append(r)
+    return out
+
+
 def _cylinder_radii(shape: TopoDS_Shape) -> tuple[float, ...]:
     faces = TopTools_IndexedMapOfShape()
     TopExp.MapShapes_s(shape, TopAbs_FACE, faces)

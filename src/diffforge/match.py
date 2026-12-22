@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors
+from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors, unique_radii
 from diffforge.store import Repo
 
 # D1: a pair costing this much or more is reported as removed + added.
@@ -297,16 +297,9 @@ def _radii_distance(x: tuple[float, ...], y: tuple[float, ...]) -> float:
     One radius per face would make a cylinder split into two half faces by
     one kernel look different from the same cylinder as one face.
     """
-    a, b = _unique(x), _unique(y)
+    a, b = unique_radii(x), unique_radii(y)
     if not a and not b:
         return 0.0
     common = sum(1 for r in a if any(np.isclose(r, s, rtol=REL_TOL, atol=ABS_TOL) for s in b))
     return 1.0 - common / (len(a) + len(b) - common)
 
-
-def _unique(radii: tuple[float, ...]) -> list[float]:
-    out: list[float] = []
-    for r in sorted(radii):
-        if not out or not np.isclose(r, out[-1], rtol=REL_TOL, atol=ABS_TOL):
-            out.append(r)
-    return out
