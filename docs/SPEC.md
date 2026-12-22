@@ -454,6 +454,10 @@ story, the visual diff demo, one honest limitation, link to the repo.
   heavily modified parts. Measured and reported, not hidden.
 - Material and mass reporting depend on what the STEP file carries; many
   carry nothing.
+- Instances with no name in the STEP file come back named with the STEP
+  entity number ('8', '16'), which changes between exports. The loader
+  can't tell these from real names, so purely numeric names are treated
+  as missing and get no weight in matching (step 5).
 - Merge output is a manifest + conflict report, not a regenerated native
   CAD file. Physical interference after a clean merge is a named
   limitation with a stretch-goal check.
