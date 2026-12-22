@@ -254,6 +254,9 @@ step ends with something runnable and a test.
      - names_differ: 1 if both names are meaningful and differ. Empty
        and purely numeric names (OCC's entity-number fallback) carry no
        weight.
+   - Identical instances first: leaves with the same part_ref on both
+     sides are paired by minimum total world-centroid displacement,
+     ignoring names; leftovers join the global assignment (D1).
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern

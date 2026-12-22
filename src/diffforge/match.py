@@ -83,12 +83,37 @@ def match(before: list[Leaf], after: list[Leaf]) -> MatchResult:
     if not before or not after:
         return MatchResult((), tuple(b.instance_id for b in before), tuple(a.instance_id for a in after))
     size = assembly_size(before, after)
-    pairs, removed, added = _assign(before, after, size)
+    identical, rest_before, rest_after = _match_identical(before, after, size)
+    pairs, removed, added = _assign(rest_before, rest_after, size)
+    pairs = identical + pairs
     return MatchResult(
         tuple(sorted(pairs, key=lambda p: p.before)),
         tuple(sorted(b.instance_id for b in removed)),
         tuple(sorted(a.instance_id for a in added)),
     )
+
+
+def _match_identical(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pair], list[Leaf], list[Leaf]]:
+    """Pair instances of the same PartRecord by minimum total displacement.
+
+    Identical bolts have identical descriptors, so shape can't tell them
+    apart and a name hint could pair them crosswise ("bolt 3 moved 40 mm").
+    Position alone decides here; whatever is left over (more bolts on one
+    side) goes to the global assignment.
+    """
+    pairs, used_before, used_after = [], set(), set()
+    for ref in sorted({b.part_ref for b in before} & {a.part_ref for a in after}):
+        group_before = [b for b in before if b.part_ref == ref]
+        group_after = [a for a in after if a.part_ref == ref]
+        distance = [[float(np.linalg.norm(np.subtract(b.position, a.position))) for a in group_after] for b in group_before]
+        for row, col in zip(*linear_sum_assignment(distance)):
+            b, a = group_before[row], group_after[col]
+            pairs.append(Pair(b.instance_id, a.instance_id, pair_cost(b, a, size)))
+            used_before.add(b.instance_id)
+            used_after.add(a.instance_id)
+    rest_before = [b for b in before if b.instance_id not in used_before]
+    rest_after = [a for a in after if a.instance_id not in used_after]
+    return pairs, rest_before, rest_after
 
 
 def _assign(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pair], list[Leaf], list[Leaf]]:
@@ -105,6 +130,8 @@ def _assign(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pa
     keeps a real pair exactly when it costs less than that.
     """
     n, m = len(before), len(after)
+    if n == 0 or m == 0:
+        return [], before, after
     cost = np.full((n + m, m + n), FORBIDDEN)
     cost[:n, :m] = [[pair_cost(b, a, size) for a in after] for b in before]
     cost[:n, m:][np.diag_indices(n)] = MAX_PAIR_COST / 2

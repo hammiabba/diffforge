@@ -138,7 +138,7 @@ def test_cost_just_below_the_maximum_is_matched(monkeypatch):
 
     for cost, expected_pairs in ((MAX_PAIR_COST - 1e-6, 1), (MAX_PAIR_COST + 1e-6, 0)):
         monkeypatch.setattr(m, "pair_cost", lambda a, b, size, c=cost: c)
-        result = match([_leaf(instance_id=0)], [_leaf(instance_id=5)])
+        result = match([_leaf(part_ref="p", instance_id=0)], [_leaf(part_ref="q", instance_id=5)])
         assert len(result.matched) == expected_pairs
         assert len(result.removed) == len(result.added) == 1 - expected_pairs
 
@@ -177,3 +177,34 @@ def test_empty_side_is_all_added_or_all_removed():
     part = _leaf(instance_id=3)
     assert match([], [part]) == MatchResult((), (), (3,))
     assert match([part], []) == MatchResult((), (3,), ())
+
+
+# --- identical instances --------------------------------------------------
+
+
+def test_reordered_and_renamed_bolts_pair_by_position(repo):
+    result, before, after, *_ = _match_files(repo, CASES["base"], CASES["bolts_reordered"])
+    assert result.removed == result.added == ()
+    pairs = {before[p.before]: after[p.after] for p in result.matched}
+    for base_name, new_name in BOLT_RENAMES.items():
+        assert pairs[base_name] == new_name
+
+
+def test_identical_instances_ignore_a_misleading_name_hint():
+    # Two identical parts 1 mm apart whose names were swapped. The name hint
+    # (0.05 per pair) outweighs a 1 mm move in the global cost, but identical
+    # instances are paired by displacement, so neither is reported moved.
+    shape = _shape(FILES["l_bracket"])
+    before = [_leaf("left", (0, 0, 0), shape, "same", 0), _leaf("right", (1, 0, 0), shape, "same", 1)]
+    after = [_leaf("right", (0, 0, 0), shape, "same", 10), _leaf("left", (1, 0, 0), shape, "same", 11)]
+    result = match(before, after)
+    assert {(p.before, p.after) for p in result.matched} == {(0, 10), (1, 11)}
+
+
+def test_extra_identical_instance_is_added(repo):
+    shape = _shape(FILES["l_bracket"])
+    before = [_leaf("a", (0, 0, 0), shape, "same", 0)]
+    after = [_leaf("a", (100, 0, 0), shape, "same", 10), _leaf("b", (0, 0, 0), shape, "same", 11)]
+    result = match(before, after)
+    assert [(p.before, p.after) for p in result.matched] == [(0, 11)]
+    assert result.added == (10,)
