@@ -295,7 +295,14 @@ step ends with something runnable and a test.
        records.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
-   added, all parts renamed) → exactly those five changes; bolt pattern
+   added, all parts renamed) → exactly geometry_changed (radius 3
+   removed, 4 added), moved, removed, added, and one renamed record per
+   matched part, nothing else; same commit vs itself and mm vs inch →
+   zero records; a part moved and reshaped → two records; a part
+   rotated 30° in place → moved with rotation ≈ 30 and distance ≈ 0; a
+   cylinder spun about its own axis → zero records; a material swap →
+   one material_changed; identical bolts with names swapped → renamed
+   only, nothing ambiguous; bolt pattern
    with nothing moved → zero reported moves; one part deleted and an
    unrelated part added → one removed + one added, never one "modified";
    left bracket swapped for right bracket → reported as a change.

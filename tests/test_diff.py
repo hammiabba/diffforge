@@ -12,6 +12,10 @@ from fixtures.make_diff_cases import (
     BLOCK_SIZE,
     BOLT_NAME_SWAP,
     BRACKET_TURN_DEG,
+    DEMO_BOLT_MOVE,
+    DEMO_HOLE_AFTER,
+    DEMO_HOLE_BEFORE,
+    DEMO_RENAMES,
     PLATE_MATERIAL,
     PLATE_MATERIAL_SWAPPED,
 )
@@ -166,3 +170,35 @@ def test_swapped_near_duplicates_are_listed_with_both_candidates(repo):
     shims_after = sorted(leaf.instance_id for leaf in leaves(repo, b.id) if leaf.name == "shim")
     for record in records:
         assert record.detail == {"candidates_before": shims_before, "candidates_after": shims_after}
+
+
+# --- the spec's ground-truth demo pair --------------------------------------
+
+
+def test_demo_pair_gives_exactly_the_ground_truth_changes(repo):
+    a = repo.commit(DIFF["demo_a"], "demo a")
+    b = repo.commit(DIFF["demo_b"], "demo b")
+    names_a = {leaf.instance_id: leaf.name for leaf in leaves(repo, a.id)}
+    names_b = {leaf.instance_id: leaf.name for leaf in leaves(repo, b.id)}
+    records = diff(repo, a.id, b.id)
+
+    def key(r):
+        return (r.kind, names_a.get(r.before_ref), names_b.get(r.after_ref))
+
+    expected = {
+        ("geometry_changed", "mount_plate", DEMO_RENAMES["mount_plate"]),
+        ("moved", "bolt", DEMO_RENAMES["bolt"]),
+        ("removed", "washer", None),
+        ("added", None, "nut"),
+        *(("renamed", old, new) for old, new in DEMO_RENAMES.items()),
+    }
+    assert sorted(map(key, records)) == sorted(expected)
+
+    (changed,) = _by_kind(records, "geometry_changed")
+    assert changed.detail["cylinder_radii"] == {
+        "removed": [pytest.approx(DEMO_HOLE_BEFORE / 2)],
+        "added": [pytest.approx(DEMO_HOLE_AFTER / 2)],
+    }
+    (moved,) = _by_kind(records, "moved")
+    assert moved.detail["distance_mm"] == pytest.approx(np.linalg.norm(DEMO_BOLT_MOVE))
+    assert moved.detail["direction"] == pytest.approx(tuple(np.array(DEMO_BOLT_MOVE) / np.linalg.norm(DEMO_BOLT_MOVE)))
