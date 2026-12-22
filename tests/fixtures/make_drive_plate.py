@@ -107,10 +107,31 @@ def _name_unnamed_components(doc) -> None:
             TDataStd_Name.Set_s(component, TCollection_ExtendedString(name.Get().ToExtString()))
 
 
-def export(assembly: cq.Assembly, path: Path, unit: str) -> None:
-    """Write STEP with lengths converted from mm into `unit` ("MM" or "INCH")."""
+def _rename_components(doc, rename: dict[str, str]) -> None:
+    # cq.Assembly needs unique names, but real exports often repeat one
+    # (stacked shims all called "shim"), so instance names are changed here.
+    tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+    labels = TDF_LabelSequence()
+    tool.GetShapes(labels)
+    for i in range(1, labels.Length() + 1):
+        components = TDF_LabelSequence()
+        XCAFDoc_ShapeTool.GetComponents_s(labels.Value(i), components)
+        for j in range(1, components.Length() + 1):
+            component = components.Value(j)
+            name = TDataStd_Name()
+            if component.FindAttribute(TDataStd_Name.GetID_s(), name) and name.Get().ToExtString() in rename:
+                new = rename[name.Get().ToExtString()]
+                TDataStd_Name.Set_s(component, TCollection_ExtendedString(new))
+
+
+def export(assembly: cq.Assembly, path: Path, unit: str, rename: dict[str, str] | None = None) -> None:
+    """Write STEP with lengths converted from mm into `unit` ("MM" or "INCH").
+
+    rename maps instance names in the assembly to the names written to STEP.
+    """
     _, doc = toCAF(assembly, True)
     _name_unnamed_components(doc)
+    _rename_components(doc, rename or {})
 
     writer = STEPCAFControl_Writer()
     writer.SetNameMode(True)

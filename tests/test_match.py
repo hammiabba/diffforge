@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 from fixtures.make_drive_plate import BOLTS, MM_FILE, PLACEMENTS
+from fixtures.make_match_cases import BOLT_POSITIONS, BOLT_RENAMES
+from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_parts import FILES
 
 from diffforge.descriptors import describe
@@ -103,3 +105,15 @@ def test_leaves_carry_world_centroids(repo):
         # Round, unrotated bolts: the world centroid's x, y is the placement's.
         assert found[name].position[:2] == pytest.approx(PLACEMENTS[name][1][:2], abs=1e-9)
     assert len({found[name].part_ref for name in BOLTS}) == 1
+
+
+# --- fixtures -----------------------------------------------------------
+
+
+def test_match_fixtures_carry_the_intended_names():
+    shims = load_assembly(CASES["base"]).by_name("shim")
+    assert len(shims) == 2 and shims[0].definition != shims[1].definition
+    reordered = load_assembly(CASES["bolts_reordered"])
+    for base_name, new_name in BOLT_RENAMES.items():
+        (bolt,) = reordered.by_name(new_name)
+        assert bolt.transform[:3, 3] == pytest.approx(BOLT_POSITIONS[base_name])
