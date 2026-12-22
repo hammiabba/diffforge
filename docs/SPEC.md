@@ -553,6 +553,14 @@ Total: **5 to 6 weeks part-time.**
   reported as restructured).
 - Report failure modes (symmetric parts, ambiguous principal axes, heavily
   modified parts) with numbers, not adjectives.
+- Phase 1 thresholds and fixtures were tuned together: placeholder
+  values (MAX_PAIR_COST, AMBIGUITY_MARGIN, the skew bands) were chosen
+  while looking at the fixtures, and some fixtures were adjusted until
+  they showed the intended behaviour (for example the stacked shims
+  went from 2.5% to 1% apart). Passing Phase 1 tests is therefore not
+  evidence of accuracy. Phase 2 evaluation must use fixtures that were
+  built before the thresholds were set and never adjusted to make the
+  algorithm pass.
 
 ## Demo scenario
 
