@@ -21,15 +21,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors
 from diffforge.store import Repo
+
+# D1: a pair costing this much or more is reported as removed + added.
+# Placeholder until Phase 2 calibration; unrelated parts in the fixtures
+# cost 0.67 or more, a part moved across the whole assembly costs 0.5.
+MAX_PAIR_COST = 0.6
+# Stands in for "never pair these" in the padded matrix; scipy needs a
+# finite value.
+FORBIDDEN = 1e9
 
 W_DESCRIPTOR = 1.0
 W_POSITION = 0.5
 W_NAME = 0.05  # a hint: never enough to override geometry or position
 # Above any dummy cost, so a part and its mirror image are never matched.
 MIRROR_COST = 1.0
+assert MIRROR_COST > MAX_PAIR_COST
 
 # Relative weights of the descriptor fields. Face and edge counts are weak:
 # kernels split faces differently, so they can only nudge the cost.
@@ -52,6 +62,64 @@ class Leaf:
     part_ref: str
     descriptors: Descriptors
     position: tuple[float, float, float]  # world centroid, mm
+
+
+@dataclass(frozen=True)
+class Pair:
+    before: int  # instance_id in the first commit
+    after: int  # instance_id in the second commit
+    cost: float
+
+
+@dataclass(frozen=True)
+class MatchResult:
+    matched: tuple[Pair, ...]
+    removed: tuple[int, ...]  # instance_ids in the first commit
+    added: tuple[int, ...]  # instance_ids in the second commit
+    ambiguous: tuple[Pair, ...] = ()
+
+
+def match(before: list[Leaf], after: list[Leaf]) -> MatchResult:
+    if not before or not after:
+        return MatchResult((), tuple(b.instance_id for b in before), tuple(a.instance_id for a in after))
+    size = assembly_size(before, after)
+    pairs, removed, added = _assign(before, after, size)
+    return MatchResult(
+        tuple(sorted(pairs, key=lambda p: p.before)),
+        tuple(sorted(b.instance_id for b in removed)),
+        tuple(sorted(a.instance_id for a in added)),
+    )
+
+
+def _assign(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pair], list[Leaf], list[Leaf]]:
+    """Minimum-cost assignment on a matrix padded with dummies (D1).
+
+    Layout, for n parts before and m after:
+
+        [ pair costs (n x m)        | dummy columns (n x n) ]
+        [ dummy rows (m x m)        | zeros (m x n)         ]
+
+    Row i may take its own dummy column (part i removed) and column j its
+    own dummy row (part j added), each at MAX_PAIR_COST / 2. Leaving a pair
+    unmatched therefore costs MAX_PAIR_COST in total, so the assignment
+    keeps a real pair exactly when it costs less than that.
+    """
+    n, m = len(before), len(after)
+    cost = np.full((n + m, m + n), FORBIDDEN)
+    cost[:n, :m] = [[pair_cost(b, a, size) for a in after] for b in before]
+    cost[:n, m:][np.diag_indices(n)] = MAX_PAIR_COST / 2
+    cost[n:, :m][np.diag_indices(m)] = MAX_PAIR_COST / 2
+    cost[n:, m:] = 0.0
+
+    pairs, matched_before, matched_after = [], set(), set()
+    for row, col in zip(*linear_sum_assignment(cost)):
+        if row < n and col < m:
+            pairs.append(Pair(before[row].instance_id, after[col].instance_id, float(cost[row, col])))
+            matched_before.add(row)
+            matched_after.add(col)
+    removed = [b for i, b in enumerate(before) if i not in matched_before]
+    added = [a for j, a in enumerate(after) if j not in matched_after]
+    return pairs, removed, added
 
 
 def leaves(repo: Repo, commit_id: str) -> list[Leaf]:

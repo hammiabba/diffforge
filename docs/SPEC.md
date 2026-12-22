@@ -343,6 +343,14 @@ tagged with the phase where it gets built.
   columns at a maximum cost; any real pair costlier than that is treated
   as removed + added. The cutoff value comes from Phase 2 calibration;
   Phase 1 uses a conservative placeholder.
+  - Built as: for n parts before and m after, an (n+m) x (m+n) matrix
+    with the pair costs top-left, a dummy column per before-part and a
+    dummy row per after-part at MAX_PAIR_COST / 2 each, and zeros
+    bottom-right. Leaving a pair unmatched costs MAX_PAIR_COST in total,
+    so a real pair is kept exactly when it costs less. MAX_PAIR_COST =
+    0.6 for now: in the fixtures unrelated parts cost 0.67 or more, and
+    a part moved across the whole assembly costs 0.5. Solved with
+    `scipy.optimize.linear_sum_assignment`.
 - **D2. Units (Phase 1, step 2).** STEP files can be in inches. Normalize
   every length to mm at read time (OCC does this by default; a test with
   an inch file confirms it), or one supplier file makes every part look

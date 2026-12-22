@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from fixtures.make_drive_plate import BOLTS, MM_FILE, PLACEMENTS
+from fixtures.make_drive_plate import BOLTS, INCH_FILE, MM_FILE, PLACEMENTS
 from fixtures.make_match_cases import BOLT_POSITIONS, BOLT_RENAMES
 from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_parts import FILES
@@ -13,14 +13,17 @@ from fixtures.make_parts import FILES
 from diffforge.descriptors import describe
 from diffforge.ingest import load_assembly
 from diffforge.match import (
+    MAX_PAIR_COST,
     MIRROR_COST,
     W_NAME,
     W_POSITION,
     Leaf,
+    MatchResult,
     _radii_distance,
     assembly_size,
     descriptor_cost,
     leaves,
+    match,
     pair_cost,
 )
 from diffforge.store import Repo
@@ -117,3 +120,60 @@ def test_match_fixtures_carry_the_intended_names():
     for base_name, new_name in BOLT_RENAMES.items():
         (bolt,) = reordered.by_name(new_name)
         assert bolt.transform[:3, 3] == pytest.approx(BOLT_POSITIONS[base_name])
+
+
+# --- assignment ---------------------------------------------------------
+
+
+def _match_files(repo, before_path, after_path):
+    before = leaves(repo, repo.commit(before_path, "before").id)
+    after = leaves(repo, repo.commit(after_path, "after").id)
+    names_before = {leaf.instance_id: leaf.name for leaf in before}
+    names_after = {leaf.instance_id: leaf.name for leaf in after}
+    return match(before, after), names_before, names_after, before, after
+
+
+def test_cost_just_below_the_maximum_is_matched(monkeypatch):
+    import diffforge.match as m
+
+    for cost, expected_pairs in ((MAX_PAIR_COST - 1e-6, 1), (MAX_PAIR_COST + 1e-6, 0)):
+        monkeypatch.setattr(m, "pair_cost", lambda a, b, size, c=cost: c)
+        result = match([_leaf(instance_id=0)], [_leaf(instance_id=5)])
+        assert len(result.matched) == expected_pairs
+        assert len(result.removed) == len(result.added) == 1 - expected_pairs
+
+
+def test_commit_against_itself_matches_everything(repo):
+    commit = repo.commit(CASES["base"], "base")
+    parts = leaves(repo, commit.id)
+    result = match(parts, parts)
+    assert len(result.matched) == len(parts)
+    assert all(p.before == p.after for p in result.matched)
+    assert result.removed == result.added == result.ambiguous == ()
+
+
+def test_inch_export_matches_mm_export(repo):
+    result, before, after, *_ = _match_files(repo, MM_FILE, INCH_FILE)
+    assert result.removed == result.added == ()
+    assert all(before[p.before] == after[p.after] for p in result.matched)
+    assert len(result.matched) == len(before)
+
+
+def test_deleted_part_and_unrelated_added_part_are_never_paired(repo):
+    result, before, after, *_ = _match_files(repo, CASES["base"], CASES["part_replaced"])
+    assert [before[i] for i in result.removed] == ["spacer"]
+    assert [after[i] for i in result.added] == ["clamp_block"]
+    assert all(before[p.before] == after[p.after] for p in result.matched)
+
+
+def test_left_bracket_is_not_matched_to_right_bracket(repo):
+    result, before, after, *_ = _match_files(repo, CASES["base"], CASES["bracket_mirrored"])
+    assert [before[i] for i in result.removed] == ["bracket"]
+    assert [after[i] for i in result.added] == ["bracket"]
+    assert "bracket" not in {before[p.before] for p in result.matched}
+
+
+def test_empty_side_is_all_added_or_all_removed():
+    part = _leaf(instance_id=3)
+    assert match([], [part]) == MatchResult((), (), (3,))
+    assert match([part], []) == MatchResult((), (3,), ())
