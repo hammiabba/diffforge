@@ -112,22 +112,30 @@ def _ambiguous(
     - give a up for an unmatched part: b-a2 with a2 added, or b2-a with b2
       removed. The dummy costs are the same either way, so only the pair
       costs differ.
+
+    Two instances of the same PartRecord are compared on displacement only,
+    as in _match_identical: a name hint must never make a pure rename of
+    identical parts look ambiguous.
     """
     leaf_before = {b.instance_id: b for b in before}
     leaf_after = {a.instance_id: a for a in after}
 
     def cost(b: int, a: int) -> float:
-        return pair_cost(leaf_before[b], leaf_after[a], size)
+        x, y = leaf_before[b], leaf_after[a]
+        if x.part_ref == y.part_ref:
+            return W_POSITION * min(1.0, _distance(x, y) / size)
+        return pair_cost(x, y, size)
 
     unsure = set()
     for i, p in enumerate(pairs):
+        chosen = cost(p.before, p.after)
         for j in range(i + 1, len(pairs)):
             q = pairs[j]
-            if cost(p.before, q.after) + cost(q.before, p.after) - (p.cost + q.cost) <= AMBIGUITY_MARGIN:
+            if cost(p.before, q.after) + cost(q.before, p.after) - (chosen + cost(q.before, q.after)) <= AMBIGUITY_MARGIN:
                 unsure |= {i, j}
-        if any(cost(p.before, a.instance_id) - p.cost <= AMBIGUITY_MARGIN for a in added):
+        if any(cost(p.before, a.instance_id) - chosen <= AMBIGUITY_MARGIN for a in added):
             unsure.add(i)
-        if any(cost(b.instance_id, p.after) - p.cost <= AMBIGUITY_MARGIN for b in removed):
+        if any(cost(b.instance_id, p.after) - chosen <= AMBIGUITY_MARGIN for b in removed):
             unsure.add(i)
     return unsure
 
@@ -144,7 +152,7 @@ def _match_identical(before: list[Leaf], after: list[Leaf], size: float) -> tupl
     for ref in sorted({b.part_ref for b in before} & {a.part_ref for a in after}):
         group_before = [b for b in before if b.part_ref == ref]
         group_after = [a for a in after if a.part_ref == ref]
-        distance = [[float(np.linalg.norm(np.subtract(b.position, a.position))) for a in group_after] for b in group_before]
+        distance = [[_distance(b, a) for a in group_after] for b in group_before]
         for row, col in zip(*linear_sum_assignment(distance)):
             b, a = group_before[row], group_after[col]
             pairs.append(Pair(b.instance_id, a.instance_id, pair_cost(b, a, size)))
@@ -232,8 +240,12 @@ def descriptor_cost(a: Descriptors, b: Descriptors) -> float:
     return cost
 
 
+def _distance(a: Leaf, b: Leaf) -> float:
+    return float(np.linalg.norm(np.subtract(a.position, b.position)))
+
+
 def pair_cost(a: Leaf, b: Leaf, assembly_size: float) -> float:
-    distance = float(np.linalg.norm(np.subtract(a.position, b.position)))
+    distance = _distance(a, b)
     names_differ = _meaningful(a.name) and _meaningful(b.name) and a.name != b.name
     return (
         W_DESCRIPTOR * descriptor_cost(a.descriptors, b.descriptors)

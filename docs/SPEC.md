@@ -261,9 +261,10 @@ step ends with something runnable and a test.
      `ambiguous` instead of `matched`, if an alternative costs at most
      AMBIGUITY_MARGIN = 0.01 (placeholder) more than the pick. The
      alternatives are swapping partners with another chosen pair, or
-     giving the partner up for an unmatched part. Pair costs use the
-     full formula, so when names and positions of identical instances
-     point different ways the pairs come out ambiguous.
+     giving the partner up for an unmatched part. Two instances of the
+     same PartRecord are compared on the position term only, never the
+     name hint, so a pure rename of identical parts is never ambiguous;
+     other pairs use the full formula.
    - Part A (built): matched, removed, added and ambiguous pairs, with
      the tests below except the demo pair and the classification
      records, which are part B.

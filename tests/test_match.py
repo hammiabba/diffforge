@@ -193,15 +193,14 @@ def test_reordered_and_renamed_bolts_pair_by_position(repo):
 def test_identical_instances_pair_by_displacement_not_by_name():
     # Two identical parts 1 mm apart whose names were swapped. The name hint
     # (0.05 per pair) outweighs a 1 mm move in the global cost, which on its
-    # own would pair them crosswise. Identical instances are paired by
-    # displacement instead. Positions and names disagree, so the pick is
-    # also flagged ambiguous rather than trusted.
+    # own would pair them crosswise. Identical instances are paired, and
+    # checked for ambiguity, by displacement only: a pure rename.
     shape = _shape(FILES["l_bracket"])
     before = [_leaf("left", (0, 0, 0), shape, "same", 0), _leaf("right", (1, 0, 0), shape, "same", 1)]
     after = [_leaf("right", (0, 0, 0), shape, "same", 10), _leaf("left", (1, 0, 0), shape, "same", 11)]
     result = match(before, after)
-    assert {(p.before, p.after) for p in result.ambiguous} == {(0, 10), (1, 11)}
-    assert result.matched == ()
+    assert {(p.before, p.after) for p in result.matched} == {(0, 10), (1, 11)}
+    assert result.ambiguous == ()
 
 
 def test_extra_identical_instance_is_added(repo):
