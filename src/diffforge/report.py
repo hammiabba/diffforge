@@ -1,0 +1,205 @@
+"""Plain-text changelog from a diff's ChangeRecords.
+
+One line per record, grouped by kind, with a summary line on top. Every
+number carries its unit. Matched parts are named as they are in the
+second commit; the renamed section gives the old names.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from diffforge.diff import ROTATION_TOL_DEG
+from diffforge.match import Leaf, meaningful_name
+from diffforge.model import ChangeRecord
+
+# Section order and headings.
+SECTIONS = [
+    ("removed", "Removed"),
+    ("added", "Added"),
+    ("moved", "Moved"),
+    ("geometry_changed", "Geometry changed"),
+    ("material_changed", "Material changed"),
+    ("renamed", "Renamed"),
+    ("ambiguous", "Ambiguous"),
+]
+
+AXES = "XYZ"
+# A direction counts as along an axis when the other components are this
+# small (it is a unit vector).
+AXIS_TOL = 1e-6
+
+
+def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> str:
+    """The changelog for `changes`, a diff between the commits whose leaves are `before` and `after`.
+
+    The leaves supply names and volumes, which the records refer to only
+    by instance id.
+    """
+    names_before, names_after = _labels(before), _labels(after)
+    leaves_before = {leaf.instance_id: leaf for leaf in before}
+
+    lines = [_summary(changes, before, after)]
+    if not changes:
+        lines += ["", "No changes."]
+    for kind, heading in SECTIONS:
+        records = [r for r in changes if r.kind == kind]
+        if not records:
+            continue
+        lines += ["", heading]
+        if kind == "ambiguous":
+            lines += [f"  {line}" for line in _ambiguous(records, names_before, names_after)]
+            continue
+        for r in records:
+            # Removed parts exist only before; everything else is named as it is after.
+            name = names_before[r.before_ref] if kind == "removed" else names_after[r.after_ref]
+            lines.append(f"  {name}: {_describe(r, leaves_before, names_before)}")
+    return "\n".join(lines) + "\n"
+
+
+def _summary(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> str:
+    # A part is unchanged if no record touches it, including as a
+    # candidate of an ambiguous match.
+    touched = {r.before_ref for r in changes if r.before_ref is not None}
+    for r in changes:
+        if r.kind == "ambiguous":
+            touched.update(r.detail["candidates_before"])
+    unchanged = sum(1 for leaf in before if leaf.instance_id not in touched)
+
+    counts = Counter(r.kind for r in changes)
+    parts = [f"{unchanged} unchanged"]
+    parts += [f"{counts[kind]} {heading.lower()}" for kind, heading in SECTIONS if counts[kind]]
+    return f"{_plural(len(before), 'part')} before, {len(after)} after: " + ", ".join(parts)
+
+
+def _describe(r: ChangeRecord, leaves_before: dict[int, Leaf], names_before: dict[int, str]) -> str:
+    if r.kind in ("removed", "added"):
+        return r.kind
+    if r.kind == "moved":
+        return _moved(r.detail)
+    if r.kind == "geometry_changed":
+        return _geometry(r.detail, leaves_before[r.before_ref])
+    if r.kind == "renamed":
+        return f"renamed from {names_before[r.before_ref]}"
+    if r.kind == "material_changed":
+        a, b = r.detail["before"], r.detail["after"]
+        # Show density only when it is part of what changed.
+        show_density = a["has_density"] != b["has_density"]
+        return f"material {_material(a, show_density)} -> {_material(b, show_density)}"
+    raise ValueError(f"unknown change kind: {r.kind}")
+
+
+def _moved(detail: dict) -> str:
+    rotation = detail["rotation_deg"]
+    turned = rotation is not None and rotation > ROTATION_TOL_DEG
+    if detail["direction"] is None:
+        # Below the move tolerance: a turn in place.
+        text = f"rotated {_number(rotation)} deg in place"
+    else:
+        text = f"moved {_number(detail['distance_mm'])} mm {_direction(detail['direction'])}"
+        if turned:
+            text += f", rotated {_number(rotation)} deg"
+    if detail["basis"] == "definition_frame":
+        text += " (shape also changed; compared by definition frame)"
+    return text
+
+
+def _direction(direction: tuple[float, float, float]) -> str:
+    """'+X' when the move is along an axis, otherwise the unit vector."""
+    along = [i for i, v in enumerate(direction) if abs(v) > AXIS_TOL]
+    if len(along) == 1:
+        (i,) = along
+        return ("+" if direction[i] > 0 else "-") + AXES[i]
+    return "direction (" + ", ".join(f"{v:.3f}" for v in direction) + ")"
+
+
+def _geometry(detail: dict, before: Leaf) -> str:
+    fields = detail["fields"]
+    parts = []
+    if "volume" in fields:
+        parts.append(_delta("volume", detail["volume_delta"], before.descriptors.volume, "mm³"))
+    if "surface_area" in fields:
+        parts.append(_delta("area", detail["area_delta"], before.descriptors.surface_area, "mm²"))
+    removed, added = detail["cylinder_radii"]["removed"], detail["cylinder_radii"]["added"]
+    # Distinct radii only, so "3.0 -> 4.0" is a pairing only when there is
+    # exactly one of each; otherwise list them.
+    if len(removed) == 1 and len(added) == 1:
+        parts.append(f"cylinder radius {_number(removed[0])} -> {_number(added[0])} mm")
+    else:
+        if removed:
+            parts.append(f"cylinder radii removed {_numbers(removed)} mm")
+        if added:
+            parts.append(f"cylinder radii added {_numbers(added)} mm")
+    if "handedness" in fields:
+        parts.append("mirrored")
+    if not parts:
+        # Only shape fields without a single number to show (OBB dims,
+        # inertia, centroid offset): name them.
+        parts.append("differs in " + ", ".join(f.replace("_", " ") for f in fields))
+    return "geometry changed, " + ", ".join(parts)
+
+
+def _delta(label: str, delta: float, base: float, unit: str) -> str:
+    percent = 100 * delta / base
+    return f"{label} {_signed(percent)}% ({_signed(delta)} {unit})"
+
+
+def _material(m: dict, show_density: bool) -> str:
+    text = m["name"] or "none"
+    if show_density:
+        text += " (density given)" if m["has_density"] else " (no density)"
+    return text
+
+
+def _ambiguous(records: list[ChangeRecord], names_before: dict[int, str], names_after: dict[int, str]) -> list[str]:
+    # Records that share a candidate set describe one tie; print it once.
+    groups = dict.fromkeys((tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])) for r in records)
+    lines = []
+    for cands_before, cands_after in groups:
+        a = ", ".join(names_before[i] for i in cands_before)
+        b = ", ".join(names_after[i] for i in cands_after)
+        lines.append(f"{a} -> {b}: cannot tell which is which; not reported as changed")
+    return lines
+
+
+def _labels(leaves: list[Leaf]) -> dict[int, str]:
+    """Display name per instance id.
+
+    A name shared by several instances (four "bolt"s) gets the instance id,
+    so a line points at one part. Empty and numeric fallback names are
+    shown as unnamed.
+    """
+    counts = Counter(leaf.name for leaf in leaves)
+    out = {}
+    for leaf in leaves:
+        if not meaningful_name(leaf.name):
+            out[leaf.instance_id] = f"unnamed #{leaf.instance_id}"
+        elif counts[leaf.name] > 1:
+            out[leaf.instance_id] = f"{leaf.name} #{leaf.instance_id}"
+        else:
+            out[leaf.instance_id] = leaf.name
+    return out
+
+
+def _number(x: float, places: int = 3) -> str:
+    """At most `places` decimals, at least one: 5.0, 5.25, 0.002."""
+    text = f"{x:.{places}f}".rstrip("0")
+    if text.endswith("."):
+        text += "0"
+    if float(text) == 0 and x != 0:
+        # Too small for `places` decimals; show it rather than "0.0".
+        return f"{x:.2g}"
+    return text
+
+
+def _signed(x: float, places: int = 1) -> str:
+    text = _number(x, places)
+    return text if text.startswith("-") else "+" + text
+
+
+def _numbers(values: list[float]) -> str:
+    return ", ".join(_number(v) for v in values)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
