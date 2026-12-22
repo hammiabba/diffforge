@@ -1,0 +1,9 @@
+[project]
+name = "diffforge"
+version = "0.0.1"
+requires-python = ">=3.12,<3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# src layout without an editable install: let tests import diffforge directly.
+pythonpath = ["src"]
