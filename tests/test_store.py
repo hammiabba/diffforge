@@ -196,3 +196,41 @@ def test_init_refuses_an_existing_repo(repo, tmp_path):
 def test_open_refuses_a_plain_directory(tmp_path):
     with pytest.raises(FileNotFoundError):
         Repo(tmp_path / "nothing")
+
+
+# --- commit id prefixes -----------------------------------------------------
+
+
+def test_resolve_accepts_a_full_id_or_a_unique_prefix(repo):
+    commit = repo.commit(FILES["cylinder"], "one")
+    assert repo.resolve(commit.id) == commit.id
+    assert repo.resolve(commit.id[:7]) == commit.id
+    assert repo.resolve(commit.id[:7].upper()) == commit.id
+
+
+def test_resolve_ignores_objects_that_are_not_commits(repo):
+    commit = repo.commit(FILES["cylinder"], "one")
+    with pytest.raises(KeyError):
+        repo.resolve(commit.tree)
+
+
+def test_resolve_rejects_an_unknown_prefix(repo):
+    commit = repo.commit(FILES["cylinder"], "one")
+    other = "0" if commit.id[0] != "0" else "1"
+    with pytest.raises(KeyError):
+        repo.resolve(other)
+
+
+def test_resolve_rejects_ambiguous_and_malformed_prefixes(repo):
+    # Among 17 commits, two must share a first hex digit.
+    first_digits: dict[str, str] = {}
+    while True:
+        commit = repo.commit(FILES["cylinder"], "again")
+        if commit.id[0] in first_digits:
+            break
+        first_digits[commit.id[0]] = commit.id
+    with pytest.raises(ValueError, match="ambiguous"):
+        repo.resolve(commit.id[0])
+    for bad in ("", "*", "../x", "xyz"):
+        with pytest.raises(ValueError):
+            repo.resolve(bad)

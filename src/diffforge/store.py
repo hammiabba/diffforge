@@ -147,6 +147,23 @@ class Repo:
             raise ValueError(f"{commit_id} is a {data['type']}, not a commit")
         return model.commit_from_json(commit_id, data)
 
+    def resolve(self, prefix: str) -> str:
+        """The full id of the one commit whose id starts with `prefix`."""
+        prefix = prefix.strip().lower()
+        # Ids are hex; checking that also keeps glob characters out of the pattern.
+        if not prefix or any(c not in "0123456789abcdef" for c in prefix):
+            raise ValueError(f"not a commit id: {prefix!r}")
+        found = [
+            path.stem
+            for path in self.objects.glob(f"{prefix}*.json")
+            if json.loads(path.read_bytes())["type"] == "commit"
+        ]
+        if not found:
+            raise KeyError(f"no commit starts with {prefix}")
+        if len(found) > 1:
+            raise ValueError(f"commit prefix {prefix} is ambiguous: {', '.join(sorted(found))}")
+        return found[0]
+
     def log(self) -> list[Commit]:
         """Commits on main, newest first, following first parents."""
         out = []
