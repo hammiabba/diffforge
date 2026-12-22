@@ -227,8 +227,35 @@ step ends with something runnable and a test.
    maximum cost (D1), classify unchanged / moved / modified / renamed /
    ambiguous; pairs matched to a dummy = added/removed. Identical
    instances matched by position first (minimum total displacement).
-   Output is a list of per-attribute change records (D6). Tests:
-   ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
+   Output is a list of per-attribute change records (D6).
+   - Input: the leaf instances of two commits, each with its world
+     centroid (world transform x the node's own-frame centroid) and its
+     PartRecord descriptors.
+   - Pair cost (weights are placeholders until calibration, D5):
+     `W_DESCRIPTOR * descriptor_cost + W_POSITION * min(1, distance /
+     assembly_size) + W_NAME * names_differ (+ MIRROR_COST)`, with
+     W_DESCRIPTOR = 1, W_POSITION = 0.5, W_NAME = 0.05.
+     - descriptor_cost: weighted mean over volume, area, inertia
+       eigenvalues, OBB dims (weight 1 each), centroid offset and
+       cylinder radii (0.5 each), face and edge counts (0.1 each). A
+       field that passes the `mismatches()` tolerance scores 0;
+       otherwise it scores its largest relative difference, capped at 1.
+       The centroid offset is scaled by the part's largest OBB dim,
+       since it sits near zero. Cylinder radii compare as sets of
+       distinct radii (Jaccard distance), not one entry per face. OBB
+       dims and centroid are skipped when either part is
+       `inertia_degenerate`.
+     - Handedness: unknown never counts; both known and opposite adds
+       MIRROR_COST = 1, above any dummy cost, so a mirror pair is never
+       matched.
+     - distance: between world centroids; assembly_size is the diagonal
+       of the box around all world centroids of both commits, or the
+       largest part dimension if that is bigger.
+     - names_differ: 1 if both names are meaningful and differ. Empty
+       and purely numeric names (OCC's entity-number fallback) carry no
+       weight.
+
+   Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern
    with nothing moved → zero reported moves; one part deleted and an
    unrelated part added → one removed + one added, never one "modified";
