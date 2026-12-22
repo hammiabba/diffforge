@@ -100,6 +100,8 @@ def test_identical_parts_share_one_definition(mm):
 def test_material_survives_round_trip(mm):
     for leaf in mm.leaves():
         assert leaf.material == MATERIALS.get(leaf.name)
+        # CadQuery writes its default density (7.85 g/cm^3) with every material.
+        assert leaf.has_density == (leaf.name in MATERIALS)
 
 
 def test_inch_export_matches_mm_export(mm, inch):
@@ -141,6 +143,8 @@ def test_fusion_part_loads_as_one_instance():
     np.testing.assert_allclose(part.world_transform, np.eye(4))
 
     # 50 x 30 x 10 mm block with a centred 6 mm hole, measured Dec 22, 2026.
+    assert part.material == "Steel" and part.has_density
+
     volume, area, _ = _geometry(part.shape)
     assert volume == pytest.approx(14717.2567, abs=1e-3)
     assert area == pytest.approx(4731.9469, abs=1e-3)

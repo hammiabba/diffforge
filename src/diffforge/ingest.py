@@ -37,6 +37,7 @@ class Instance:
     shape: TopoDS_Shape  # the definition, in its own frame
     definition: str  # XCAF label entry; identical instances share it
     material: str | None = None
+    has_density: bool = False  # the file gives a density for the material
     children: list[int] = field(default_factory=list)
 
     @property
@@ -107,6 +108,7 @@ def _add(assembly: Assembly, label: TDF_Label, parent: Instance | None, transfor
         definition = label
 
     world = transform if parent is None else parent.world_transform @ transform
+    material, has_density = _material(label) or _material(definition) or (None, False)
     instance = Instance(
         instance_id=len(assembly.instances),
         name=_name(label) or _name(definition) or "",
@@ -115,7 +117,8 @@ def _add(assembly: Assembly, label: TDF_Label, parent: Instance | None, transfor
         parent=None if parent is None else parent.instance_id,
         shape=XCAFDoc_ShapeTool.GetShape_s(definition),
         definition=_entry(definition),
-        material=_material(label) or _material(definition),
+        material=material,
+        has_density=has_density,
     )
     assembly.instances.append(instance)
 
@@ -142,7 +145,8 @@ def _entry(label: TDF_Label) -> str:
     return entry.ToCString()
 
 
-def _material(label: TDF_Label) -> str | None:
+def _material(label: TDF_Label) -> tuple[str, bool] | None:
+    """(material name, whether a density is given), or None."""
     # XCAF links a shape to its material through a tree node whose father is
     # the material label. Label.FindAttribute with a TDataStd_TreeNode
     # crashes in OCP 7.9, so walk the label's attributes instead.
@@ -153,7 +157,7 @@ def _material(label: TDF_Label) -> str | None:
         if attr.ID().IsSame(ref_id) and isinstance(attr, TDataStd_TreeNode) and attr.HasFather():
             material = XCAFDoc_Material()
             if attr.Father().Label().FindAttribute(XCAFDoc_Material.GetID_s(), material):
-                return material.GetName().ToCString()
+                return material.GetName().ToCString(), material.GetDensity() > 0
         it.Next()
     return None
 
