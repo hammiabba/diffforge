@@ -1,16 +1,20 @@
 """Plain-text changelog (spec step 6)."""
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pytest
+from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_parts import FILES
 
 from diffforge.descriptors import describe
+from diffforge.diff import diff
 from diffforge.ingest import load_assembly
-from diffforge.match import Leaf
+from diffforge.match import Leaf, leaves
 from diffforge.model import ChangeRecord
 from diffforge.report import render
+from diffforge.store import Repo
 
 POSE = tuple(map(tuple, np.eye(4)))
 
@@ -183,3 +187,16 @@ def test_small_values_are_not_rounded_to_zero(leaf):
     parts = [leaf(0, "pin")]
     text = render([ChangeRecord("moved", 0, 0, _moved(0.0004, (1.0, 0.0, 0.0), 0.0))], parts, parts)
     assert "  pin: moved 0.0004 mm +X\n" in text
+
+
+# --- snapshot of the spec's demo pair ---------------------------------------
+
+SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
+
+
+def test_demo_pair_changelog_matches_snapshot(tmp_path):
+    repo = Repo.init(tmp_path, author="Test <test@example.com>")
+    a = repo.commit(DIFF["demo_a"], "demo a")
+    b = repo.commit(DIFF["demo_b"], "demo b")
+    text = render(diff(repo, a.id, b.id), leaves(repo, a.id), leaves(repo, b.id))
+    assert text == SNAPSHOT.read_text()
