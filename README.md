@@ -1,10 +1,11 @@
 # DiffForge
 
-Git-style version control for CAD assemblies exchanged as STEP files:
-content-addressed part storage, semantic diffs that say what changed
-("bracket modified, volume +4.1 cm³; motor mount moved 3.2 mm; 2 bolts
-added"), branching, and three-way merge with conflict detection. Built for
-the case where no vendor database exists to tell you which part is which.
+Version control for CAD assemblies exchanged as STEP files. It stores
+parts content-addressed (identical parts once), matches parts across
+versions from their geometry, and reports what changed per part and per
+attribute: "plate: geometry changed, volume -0.9%", "bolt_m5: moved
+5.0 mm +X", "nut: added". It is built for the case where no vendor
+database exists to tell you which part is which.
 
 ## The problem
 
@@ -23,20 +24,118 @@ the float noise, so a file hash cannot tell you whether a part changed.
 DiffForge rebuilds part identity from geometry: it fingerprints each part
 with geometric descriptors, matches parts across versions with a global
 assignment, and reports per-attribute changes (moved, geometry changed,
-renamed, added, removed, ambiguous). Branching and three-way merge are
-built on top of that matching.
+material changed, renamed, added, removed, ambiguous). Branching and
+three-way merge are planned on top of that matching.
 
 ## Status
 
-Phase 1 (MVP) in progress: STEP ingestion, descriptors, matching, and a
-text diff report.
+Phase 1 (MVP) works: STEP ingestion, descriptors, content-addressed
+commits, matching, per-attribute diff, a text changelog, and a minimal
+CLI. Branches and merge are not built yet.
 
-## Setup
+## Install
 
-Requires Python 3.12 (OCP has no wheels for newer versions).
+Requires Python 3.12 (OCP has no wheels for newer versions). Dependencies
+are pinned in `requirements.txt` (CadQuery 2.8.0, OCP 7.9.3.1.1).
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .     # adds the diffforge command
 .venv/bin/pytest
 ```
+
+## Usage
+
+With the venv active (`source .venv/bin/activate`):
+
+```bash
+diffforge init                          # repository in the current directory
+diffforge commit assembly.step -m "msg" # record a version
+diffforge log                           # commits, newest first
+diffforge diff <a> <b>                  # changelog from commit a to b
+```
+
+Commit ids can be given as unique prefixes. The commit author comes from
+`git config user.name` and `user.email`.
+
+## Demo
+
+```bash
+.venv/bin/python examples/demo/run_demo.py
+```
+
+This builds a fresh repository from two committed STEP files and diffs
+them. Between the two versions the plate hole goes from 6 to 8 mm, the
+bolt moves 5 mm, the washer is removed, a nut is added, and three parts
+are renamed. Real output (paths and commit ids change per run):
+
+```
+$ diffforge init
+Initialized empty diffforge repository in /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-ca5x52y3/.diffforge
+
+$ diffforge commit demo_a.step -m "Base assembly with 6 mm plate hole"
+[4ff1c8ae90c8] Base assembly with 6 mm plate hole
+
+$ diffforge commit demo_b.step -m "Open hole to 8 mm, move bolt, swap washer for nut"
+[b97ec8431bec] Open hole to 8 mm, move bolt, swap washer for nut
+
+$ diffforge diff 4ff1c8ae b97ec843
+4 parts before, 4 after: 0 unchanged, 1 removed, 1 added, 1 moved, 1 geometry changed, 3 renamed
+
+Removed
+  washer: removed
+
+Added
+  nut: added
+
+Moved
+  bolt_m5: moved 5.0 mm +X
+
+Geometry changed
+  plate: geometry changed, volume -0.9% (-175.9 mm³), area +0.1% (+6.3 mm²), cylinder radius 3.0 -> 4.0 mm
+
+Renamed
+  plate: renamed from mount_plate
+  bolt_m5: renamed from bolt
+  base_block: renamed from base
+
+Demo repository: /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-ca5x52y3
+```
+
+## How matching works
+
+Each part is described in its own principal-axis frame, so a rotated or
+redrawn part gets the same descriptors: volume, surface area, oriented
+box dimensions, inertia eigenvalues, handedness (so a left bracket is not
+a right bracket), and distinct cylinder radii. Instances of the same part
+are paired first by minimum total displacement, so a bolt pattern where
+nothing moved reports no moves. The remaining parts are matched with a
+global assignment (scipy's `linear_sum_assignment`) on a cost that adds
+descriptor difference, distance between world positions, and a small name
+hint. The cost matrix is padded with dummy rows and columns, so a pair
+that costs more than the cutoff becomes one removed part and one added
+part instead of a forced "modified" pair. When a second choice costs
+almost the same as the pick, the pair is reported as ambiguous instead of
+trusted. Each matched pair is then compared attribute by attribute.
+
+## Limitations
+
+- Moves of reshaped parts use the definition frame. When a part's shape
+  changed, its centroid and principal axes move with the geometry, so the
+  move is measured on the part's placement as exported instead. That
+  assumes the edit kept the part's definition frame, which holds within
+  one CAD tool but not across exporters. The changelog marks these moves
+  with "compared by definition frame".
+- Thresholds are placeholders until calibration. The matching cutoff, the
+  ambiguity margin, and the descriptor tolerances were set while looking
+  at the test fixtures. Passing tests are not evidence of accuracy;
+  calibration against re-exports from other CAD kernels comes next.
+- Merge is not built yet, and neither are branches. There is one line of
+  history on main.
+- No native CAD regeneration. The output is a changelog, and later a
+  merged assembly manifest, never a regenerated native CAD file.
+- Cylinder radii are compared as sets of distinct values, not hole by
+  hole. A moved subassembly is reported once per part, not once for the
+  subassembly. Material changes show only when the STEP file carries
+  material data.
