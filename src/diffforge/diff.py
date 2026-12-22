@@ -54,7 +54,10 @@ def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
     differences = _geometry_differences(a, b)
     distance, direction, rotation = _motion(a, b, reshaped=bool(differences))
     if distance > MOVE_TOL_MM or (rotation is not None and rotation > ROTATION_TOL_DEG):
-        detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation}
+        # Say which frame the motion was measured in, so a reader knows
+        # whether it rests on the definition-frame assumption (see _motion).
+        basis = "definition_frame" if differences else "canonical_pose"
+        detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation, "basis": basis}
         records.append(ChangeRecord("moved", a.instance_id, b.instance_id, detail))
     if differences:
         records.append(ChangeRecord("geometry_changed", a.instance_id, b.instance_id, _geometry_detail(a, b, differences)))

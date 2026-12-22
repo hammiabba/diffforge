@@ -83,6 +83,7 @@ def test_part_rotated_in_place_is_moved_with_rotation_and_no_distance(repo):
     assert moved.detail["rotation_deg"] == pytest.approx(BRACKET_TURN_DEG, abs=1e-6)
     assert moved.detail["distance_mm"] == pytest.approx(0.0, abs=1e-6)
     assert moved.detail["direction"] is None
+    assert moved.detail["basis"] == "canonical_pose"
 
 
 def test_cylinder_spun_about_its_own_axis_has_no_changes(repo):
@@ -96,6 +97,7 @@ def test_moved_record_reports_distance_and_direction(repo):
     # The block grew taller, which reorders its principal axes; the
     # placement, not the shape-derived frame, shows it was not turned.
     assert moved.detail["rotation_deg"] == pytest.approx(0.0, abs=1e-6)
+    assert moved.detail["basis"] == "definition_frame"
 
 
 # --- geometry_changed -------------------------------------------------------
@@ -202,3 +204,4 @@ def test_demo_pair_gives_exactly_the_ground_truth_changes(repo):
     (moved,) = _by_kind(records, "moved")
     assert moved.detail["distance_mm"] == pytest.approx(np.linalg.norm(DEMO_BOLT_MOVE))
     assert moved.detail["direction"] == pytest.approx(tuple(np.array(DEMO_BOLT_MOVE) / np.linalg.norm(DEMO_BOLT_MOVE)))
+    assert moved.detail["basis"] == "canonical_pose"

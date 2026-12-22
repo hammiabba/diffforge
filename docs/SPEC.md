@@ -282,7 +282,9 @@ step ends with something runnable and a test.
        the placements of the definition frame are compared instead.
        Limitation: that assumes an edited part keeps its definition
        frame, true within one CAD tool but not guaranteed across
-       exporters.
+       exporters. The record's `basis` says which comparison was used
+       ("canonical_pose" or "definition_frame"), so a report can flag
+       moves that rest on that assumption.
      - geometry_changed: the descriptors differ beyond the
        `mismatches()` tolerance on any field other than face and edge
        counts, which never decide "changed" on their own.
@@ -372,7 +374,9 @@ ChangeRecord   (diff output; not stored in commits)
                 added / removed: {name}
                 moved: {distance_mm, direction (unit vector, null when
                   the distance is below tolerance), rotation_deg (null
-                  when orientation is undefined)}
+                  when orientation is undefined), basis
+                  ("canonical_pose" when the shape is unchanged,
+                  "definition_frame" when it changed)}
                 geometry_changed: {fields, volume_delta, area_delta,
                   cylinder_radii: {removed: [...], added: [...]}}
                   (distinct radii, not face-to-face hole matching)
