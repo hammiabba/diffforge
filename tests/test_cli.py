@@ -1,0 +1,125 @@
+"""Command line (spec step 6): init, commit, log, diff."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from fixtures.make_diff_cases import FILES as DIFF
+
+from diffforge.cli import main
+
+SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
+SRC = Path(__file__).parent.parent / "src"
+
+# The author comes from git config; set it here so the tests do not depend
+# on the machine's config (CI runners have none).
+GIT_IDENTITY = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "user.name",
+    "GIT_CONFIG_VALUE_0": "Test",
+    "GIT_CONFIG_KEY_1": "user.email",
+    "GIT_CONFIG_VALUE_1": "test@example.com",
+}
+
+
+@pytest.fixture
+def workdir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for key, value in GIT_IDENTITY.items():
+        monkeypatch.setenv(key, value)
+    return tmp_path
+
+
+def _run(capsys, *argv):
+    code = main(list(argv))
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def _commit_id(capsys, step, message):
+    code, out, _ = _run(capsys, "commit", str(step), "-m", message)
+    assert code == 0
+    short = out.split("]")[0].lstrip("[")
+    _, log, _ = _run(capsys, "log")
+    (full,) = [line.split()[1] for line in log.splitlines() if line.startswith(f"commit {short}")]
+    return full
+
+
+def test_init_creates_a_repository(workdir, capsys):
+    code, out, _ = _run(capsys, "init")
+    assert code == 0
+    assert (workdir / ".diffforge" / "HEAD").is_file()
+    assert "Initialized empty diffforge repository" in out
+
+
+def test_init_twice_fails(workdir, capsys):
+    _run(capsys, "init")
+    code, _, err = _run(capsys, "init")
+    assert code == 1
+    assert "already exists" in err
+
+
+def test_commit_and_log(workdir, capsys):
+    _run(capsys, "init")
+    code, out, _ = _run(capsys, "commit", str(DIFF["demo_a"]), "-m", "first version")
+    assert code == 0
+    assert out.startswith("[") and out.rstrip().endswith("] first version")
+    _run(capsys, "commit", str(DIFF["demo_b"]), "-m", "second version")
+
+    code, out, _ = _run(capsys, "log")
+    assert code == 0
+    messages = [line.strip() for line in out.splitlines() if line.startswith("    ")]
+    assert messages == ["second version", "first version"]  # newest first
+    assert out.count("Author: Test <test@example.com>") == 2
+
+
+def test_diff_by_unique_prefix_prints_the_changelog(workdir, capsys):
+    _run(capsys, "init")
+    a = _commit_id(capsys, DIFF["demo_a"], "a")
+    b = _commit_id(capsys, DIFF["demo_b"], "b")
+    # The shortest prefixes that still tell the two commits apart.
+    n = next(i for i in range(1, 64) if a[:i] != b[:i])
+    code, out, _ = _run(capsys, "diff", a[:n], b[:n])
+    assert code == 0
+    assert out == SNAPSHOT.read_text()
+
+
+def test_diff_with_unknown_commit_fails(workdir, capsys):
+    _run(capsys, "init")
+    a = _commit_id(capsys, DIFF["demo_a"], "a")
+    other = "0" if a[0] != "0" else "1"
+    code, out, err = _run(capsys, "diff", a, other)
+    assert code == 1
+    assert out == ""
+    assert err == f"diffforge: no commit starts with {other}\n"
+
+
+def test_commands_outside_a_repository_fail(workdir, capsys):
+    code, _, err = _run(capsys, "log")
+    assert code == 1
+    assert "not a diffforge repository" in err
+
+
+def test_commit_of_a_missing_file_fails(workdir, capsys):
+    _run(capsys, "init")
+    code, _, err = _run(capsys, "commit", "missing.step", "-m", "x")
+    assert code == 1
+    assert "missing.step" in err
+
+
+def test_commit_requires_a_message(workdir, capsys):
+    _run(capsys, "init")
+    with pytest.raises(SystemExit):
+        main(["commit", str(DIFF["demo_a"])])
+
+
+def test_runs_as_a_program(workdir):
+    # One end-to-end run through a real process: argv parsing and exit code.
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    result = subprocess.run([sys.executable, "-m", "diffforge.cli", "init"], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    result = subprocess.run([sys.executable, "-m", "diffforge.cli", "log"], env=env, capture_output=True, text=True)
+    assert (result.returncode, result.stdout) == (0, "")
