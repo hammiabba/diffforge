@@ -1,12 +1,6 @@
 # Git for CAD: Semantic Version Control for Assemblies
 
 *Working title: DiffForge (name TBD)*
-*Company-target project for Autodesk applications, Dec 2026*
-*Revised Dec 21, 2026 after external critique; key claims checked against
-Autodesk sources. Prior art and posting checked Dec 21. Pre-code checklist
-cleared Dec 22, 2026. Schema and framing corrections merged Dec 22.
-Six design decisions (matching cutoff, units, mirroring, subassemblies,
-tolerances, attribute-level merge) added Dec 22.*
 
 ## One-liner
 
@@ -87,46 +81,6 @@ document**, not the basic STEPControl_Reader, which flattens everything.
 XCAF preserves the assembly tree, instance transforms, part names, and
 material/color data. Getting this wrong corrupts the data model from day 1.
 
-## Before writing code: status as of Dec 22, 2026
-
-1. **Deadline. Framed.** The target posting has no closing date; review is
-   rolling, so earlier is better. Sibling Autodesk intern postings close
-   around late January/early February. Rule: **apply as soon as Phase 1
-   step 6 works, target first week of January 2027**, and keep building
-   after applying. Late January is the hard wall, not the plan.
-2. **Exporter access. Fusion confirmed.** Education status verified
-   Dec 21, 2026 (valid through 2027-12-20); Fusion installed Dec 22; test
-   part (50×30×10mm, centred Ø6 hole) exported as STEP AP214. **Onshape
-   education export still to confirm.** Not a Phase 1 blocker, but
-   required before tolerance calibration, since it is the only planned
-   exporter on a different kernel family (Parasolid) from both Fusion and
-   OCC.
-3. **OCC go/no-go test. Passed Dec 21, 2026.** `pip install cadquery`
-   (cadquery 2.8.0 + OCP 7.9.3.1.1, Python 3.12, ~2.5 min, no conda).
-   CadQuery assembly exported to STEP and read back via
-   STEPCAFControl_Reader + XCAF: tree, names, instance transforms all
-   survive; identical parts share one definition (instancing works).
-4. **Manifest schema first. Written** (below). Diff, merge, and the viewer
-   all read from it; the matcher is written against it.
-5. **Test assemblies: both kinds. Decided.** CadQuery-generated assemblies
-   for automated evaluation (ground truth from the generating script) and
-   one Fusion-built assembly for the flagship demo and cross-kernel test
-   (ground truth written by hand).
-6. **Cross-kernel noise, first measurement (Dec 22, 2026).** Identical test
-   part, Fusion (ST-Developer) vs CadQuery/OCC, both read with OCC: volume,
-   area, centroid, face/edge counts, hole radius identical to 4+ decimals
-   (14717.2567 mm³, 4731.9469 mm²). Only delta: bounding-box axis order
-   (30×50 vs 50×30, part drawn along the other axis), a live example of the
-   orientation trap.
-   - Limits of this reading: one prismatic part with exact analytic faces,
-     so near-zero noise is expected. It does **not** justify tight
-     thresholds in general. Curved and freeform parts and the Onshape
-     export still need their own readings before thresholds are set.
-   - Fix for the orientation trap: compute bbox dims and centroid in the
-     part's **principal-axis frame** (oriented bounding box). Sorting
-     axis-aligned dims only fixes 90° rotations; a part rotated 45° gets a
-     different axis-aligned box entirely.
-
 ## Start here: Phase 1 build order
 
 Goal: STEP ingestion → descriptors → Hungarian matching → text semantic
@@ -137,8 +91,7 @@ step ends with something runnable and a test.
    `python3.12 -m venv .venv` (never the system python3, which is 3.15
    and has no OCP wheels), then `pip install cadquery==2.8.0
    cadquery-ocp==7.9.3.1.1 scipy pytest`. README with the one-liner and the
-   2017-preview framing. CI running pytest from the first commit (the
-   posting stresses unit testing, so make it visible).
+   2017-preview framing. CI running pytest from the first commit.
 2. **Ingestion (days 1–3).** `load_assembly(path)` via
    STEPCAFControl_Reader + XCAF → tree of instances (name, transform,
    shape), all lengths normalized to mm at read time (D2). Tests: a
@@ -172,8 +125,8 @@ step ends with something runnable and a test.
      change.
 
    Tests: Fusion vs CadQuery test parts produce matching descriptor
-   vectors (the Dec 22 measurement as a regression test); a 45°-rotated
-   copy also matches; a mirrored L-bracket matches on everything except
+   vectors (the first cross-kernel measurement as a regression test); a
+   45°-rotated copy also matches; a mirrored L-bracket matches on everything except
    handedness; a cylinder is flagged ambiguous with unknown handedness;
    the inch and mm drive_plate exports match per part.
 4. **Manifest + content addressing (days 5–7).** Commit / Tree /
@@ -309,9 +262,7 @@ step ends with something runnable and a test.
    unrelated part added → one removed + one added, never one "modified";
    left bracket swapped for right bracket → reported as a change.
 6. **Text diff report + demo (end of week 2).** Human-readable changelog
-   from two commits; record the 90-second demo. This is the
-   application-ready MVP: apply to Autodesk Montreal at this point, don't
-   wait for Phases 2–3.
+   from two commits; record the 90-second demo. This is the MVP.
 
 ## Manifest schema (what a commit stores)
 
@@ -509,8 +460,15 @@ tagged with the phase where it gets built.
     vectors with tolerances.
   - Trap: orientation. Bbox and centroid must be computed in the
     principal-axis frame, or a rotated or redrawn part reads as modified
-    (seen in the Dec 22 measurement). Symmetric parts have ambiguous
-    principal axes, a real failure mode to measure.
+    (seen in the first cross-kernel measurement: the same test part from
+    Fusion and from CadQuery, both read with OCC, agreed on volume, area,
+    centroid, face/edge counts and hole radius to 4+ decimals and differed
+    only in bounding-box axis order, because it was drawn along the other
+    axis). Sorting axis-aligned dims only fixes 90° rotations; a part
+    rotated 45° gets a different axis-aligned box entirely. That one
+    prismatic part does not justify tight thresholds for curved or
+    freeform parts. Symmetric parts have ambiguous principal axes, a real
+    failure mode to measure.
   - Trap: transforms carry float noise. Quantize them only when they enter
     a hash; store raw values so "moved 3.2mm" stays precise.
   - Trap: different kernels split faces differently (one tool writes a
@@ -562,7 +520,7 @@ tagged with the phase where it gets built.
 
 ## Scope and timeline
 
-- **Phase 1, MVP (~2 weeks):** steps 1–6 above. Apply when step 6 works.
+- **Phase 1, MVP (~2 weeks):** steps 1–6 above.
 - **Phase 2 (~2 weeks):** commits/branches storage, visual diff in APS
   Viewer (incl. dbId mapping, three.js fallback if needed), history graph
   UI. Includes **tolerance calibration** as an explicit step: measure
@@ -616,36 +574,6 @@ thicken the bracket, move a mounting hole. Branch B: add two bolts to an
 existing bolt pattern. Show each branch's semantic diff, merge cleanly,
 then edit the same part differently on both branches and show the conflict
 flag. Ninety seconds.
-
-## Why Autodesk cares
-
-- Autodesk previewed Branch & Merge in Fusion 360 in 2017, at the file
-  level, and pulled it. "You tried this, here's why it's hard, here's how I
-  scoped around it" shows more product sense than pretending the space is
-  empty.
-- The neutral-exchange framing targets the world Autodesk customers
-  actually live in: supplier STEP files and mixed-vendor assemblies, where
-  no persistent IDs exist and identity has to be reconstructed.
-- Every component is interview-defensible: descriptor matching, assignment
-  algorithms, content addressing, three-way merge. Systems fundamentals,
-  with measured failure modes.
-- Confirmed against the posting (req. 26WD102147, Intern, Cloud Developer,
-  Montreal, May 3 to Aug 20, 2027): the team builds cloud-based Computing
-  and Data Management technologies, so naming that area is safe. Preferred
-  qualifications name Java, Ansible/Docker/Jenkins, and experience with Git
-  or equivalent distributed revision control; this project answers that
-  line directly. Minimum qualifications stress unit testing / TDD, so the
-  evaluation section and CI should be visible in the application.
-
-## Application / LinkedIn angle
-
-Application line: "Autodesk's 2017 branching preview for Fusion tracked
-whole files. I built version control that diffs and merges at the part
-level, for STEP assemblies where no vendor database exists, and measured
-where it breaks."
-
-LinkedIn post: the `bracket_FINAL_v7_REAL.step` hook, the 2017 preview
-story, the visual diff demo, one honest limitation, link to the repo.
 
 ## Risks and honest limitations
 
