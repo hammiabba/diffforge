@@ -1,0 +1,457 @@
+# Git for CAD: Semantic Version Control for Assemblies
+
+*Working title: DiffForge (name TBD)*
+*Company-target project for Autodesk applications, Dec 2026*
+*Revised Dec 21, 2026 after external critique; key claims checked against
+Autodesk sources. Prior art and posting checked Dec 21. Pre-code checklist
+cleared Dec 22, 2026. Schema and framing corrections merged Dec 22.
+Six design decisions (matching cutoff, units, mirroring, subassemblies,
+tolerances, attribute-level merge) added Dec 22.*
+
+## One-liner
+
+Git-style version control for CAD assemblies exchanged as neutral files
+(STEP from suppliers, mixed-vendor teams): content-addressed part storage,
+semantic diffs that report what actually changed ("bracket modified,
+volume +4.1 cm³; motor mount moved 3.2mm; 2 bolts added"), branching, and
+three-way merge with conflict detection. Built for the case where no vendor
+database exists to tell you which part is which.
+
+## The problem, accurately stated
+
+Software teams branch, diff, and merge. Engineering teams mostly use PDM
+systems (Autodesk Vault, SolidWorks PDM) built on locking: check a file out
+and nobody else can touch it. No branches, no meaningful diff, just "file
+changed."
+
+Autodesk knows this gap well because they tried to close it. Fusion 360
+shipped Branch & Merge as a preview in early 2017, pitched as bringing
+Git-like functionality to Fusion projects. The preview only tracked
+file-level changes, not changes to components inside a file. Users were
+given until July 15 to merge branches back to master, and non-master
+branches were removed when the preview ended. Onshape, cloud-native with a
+database-backed feature tree, does have branching and merging today, but
+only inside Onshape. GrabCAD Workbench, the old file-based "GitHub for
+CAD," shut down June 1, 2023.
+
+So the honest framing is not "nobody has this." Branching and merging for
+CAD is a proven desire and a proven hard problem: Autodesk previewed it at
+the file level and pulled it. The answers that exist today sit at other
+layers (see prior art): item-level PLM branching, and two-revision STEP
+diff tools that can ride on Git pull requests. This project builds the
+layer none of those claim: part-identity matching across versions of a
+neutral assembly, with three-way merge on top of it and measured matching
+accuracy.
+
+## Prior art (checked Dec 21–22, 2026; do not claim an empty space)
+
+- **Cascadia PLM** (open source, AGPL): every engineering change order is a
+  branch, merged on release; Git-style branches, commits, and tags over
+  parts, BOMs, documents, and CAD files. Branching at the change-order and
+  item level, not geometry identity matching inside an exported assembly.
+- **Draftwright STEP diff** (with Specify and the quiddity feature
+  recognizer): compares two revisions of a STEP part or assembly and
+  reports changes in engineering terms (hole resized, pattern changed,
+  fillet added) with a 3D view. Runs as a GitHub action on every pull
+  request, so paired with Git it already gives commits, branches, and
+  semantic diff review. Even the cylindrical-face stretch goal has prior
+  art here. What it does not do: three-way merge, or report measured
+  identity-matching accuracy across assembly revisions. quiddity marks a
+  feature match "ambiguous" when more than one candidate fits instead of
+  guessing; DiffForge borrows that idea (see matching).
+- **Onshape**: real branching and merging, but only inside its own
+  database-backed platform.
+
+Differentiation that survives: part-identity matching across neutral
+assembly revisions + three-way merge with conflict detection, with
+precision/recall measured against ground truth and cross-kernel
+re-exports. Pitch that, not "Git for CAD doesn't exist."
+
+## Framing decision: neutral exports, not Fusion-native
+
+For Fusion-native data, APS's Manufacturing Data Model API already exposes
+persistent component IDs, physical properties (mass, volume, density, area,
+bounding box), and version history. Identity matching, the hardest problem
+here, is already solved by Autodesk for their own format. Building on that
+would be easier and much less impressive.
+
+So **STEP is the main path, not a fallback.** Geometry is read with
+OpenCascade (CadQuery + OCP from pip; pythonocc-core is effectively
+conda-only and a known time sink), which gives real B-rep access. APS is
+used for the Viewer (visual diff), which still needs a Model Derivative
+translation of the STEP file to SVF. Model Derivative is not relied on for
+geometry data like inertia tensors or face/edge counts.
+
+Assemblies must be read with **STEPCAFControl_Reader + an XDE (XCAF)
+document**, not the basic STEPControl_Reader, which flattens everything.
+XCAF preserves the assembly tree, instance transforms, part names, and
+material/color data. Getting this wrong corrupts the data model from day 1.
+
+## Before writing code: status as of Dec 22, 2026
+
+1. **Deadline. Framed.** The target posting has no closing date; review is
+   rolling, so earlier is better. Sibling Autodesk intern postings close
+   around late January/early February. Rule: **apply as soon as Phase 1
+   step 6 works, target first week of January 2027**, and keep building
+   after applying. Late January is the hard wall, not the plan.
+2. **Exporter access. Fusion confirmed.** Education status verified
+   Dec 21, 2026 (valid through 2027-12-20); Fusion installed Dec 22; test
+   part (50×30×10mm, centred Ø6 hole) exported as STEP AP214. **Onshape
+   education export still to confirm.** Not a Phase 1 blocker, but
+   required before tolerance calibration, since it is the only planned
+   exporter on a different kernel family (Parasolid) from both Fusion and
+   OCC.
+3. **OCC go/no-go test. Passed Dec 21, 2026.** `pip install cadquery`
+   (cadquery 2.8.0 + OCP 7.9.3.1.1, Python 3.12, ~2.5 min, no conda).
+   CadQuery assembly exported to STEP and read back via
+   STEPCAFControl_Reader + XCAF: tree, names, instance transforms all
+   survive; identical parts share one definition (instancing works).
+4. **Manifest schema first. Written** (below). Diff, merge, and the viewer
+   all read from it; the matcher is written against it.
+5. **Test assemblies: both kinds. Decided.** CadQuery-generated assemblies
+   for automated evaluation (ground truth from the generating script) and
+   one Fusion-built assembly for the flagship demo and cross-kernel test
+   (ground truth written by hand).
+6. **Cross-kernel noise, first measurement (Dec 22, 2026).** Identical test
+   part, Fusion (ST-Developer) vs CadQuery/OCC, both read with OCC: volume,
+   area, centroid, face/edge counts, hole radius identical to 4+ decimals
+   (14717.2567 mm³, 4731.9469 mm²). Only delta: bounding-box axis order
+   (30×50 vs 50×30, part drawn along the other axis), a live example of the
+   orientation trap.
+   - Limits of this reading: one prismatic part with exact analytic faces,
+     so near-zero noise is expected. It does **not** justify tight
+     thresholds in general. Curved and freeform parts and the Onshape
+     export still need their own readings before thresholds are set.
+   - Fix for the orientation trap: compute bbox dims and centroid in the
+     part's **principal-axis frame** (oriented bounding box). Sorting
+     axis-aligned dims only fixes 90° rotations; a part rotated 45° gets a
+     different axis-aligned box entirely.
+
+## Start here: Phase 1 build order
+
+Goal: STEP ingestion → descriptors → Hungarian matching → text semantic
+diff, demoable by the first week of January 2027. Build in this order; each
+step ends with something runnable and a test.
+
+1. **Repo + environment (day 1).** New GitHub repo,
+   `python3.12 -m venv .venv` (never the system python3, which is 3.15
+   and has no OCP wheels), then `pip install cadquery==2.8.0
+   cadquery-ocp==7.9.3.1.1 scipy pytest`. README with the one-liner and the
+   2017-preview framing. CI running pytest from the first commit (the
+   posting stresses unit testing, so make it visible).
+2. **Ingestion (days 1–3).** `load_assembly(path)` via
+   STEPCAFControl_Reader + XCAF → tree of instances (name, transform,
+   shape), all lengths normalized to mm at read time (D2). Tests: the Dec 21
+   go/no-go assembly and the Fusion test part both load with correct names
+   and transforms; the same part exported in inches loads with identical
+   descriptors to the mm export.
+3. **Descriptors (days 3–5).** Per part, in the principal-axis frame:
+   volume, area, OBB dims, centroid, inertia eigenvalues, handedness sign
+   (D3), face/edge counts (weak signal), cylindrical radii (cheap to
+   collect now; hole-level reporting stays a stretch goal). Tests: Fusion
+   vs CadQuery test parts produce matching descriptor vectors; a
+   45°-rotated copy also matches (the Dec 22 measurement as a regression
+   test); a mirrored copy matches on everything except handedness.
+4. **Manifest + content addressing (days 5–7).** Commit / Tree /
+   AssemblyNode / PartRecord per the schema below. Fingerprint = descriptor
+   vector; hash only as exact-match fast path, tolerance comparison for
+   real decisions. Identical parts stored once. Tests: committing the same
+   file twice yields the same **tree** hash but different commit IDs;
+   committing a re-export yields zero changes; reverting to an earlier
+   state reuses the old tree hash under a new commit ID.
+5. **Matcher + classification (week 2).** Similarity scoring over
+   descriptors (name and position as hints, never truth), Hungarian
+   assignment on a cost matrix padded with dummy rows/columns at a
+   maximum cost (D1), classify unchanged / moved / modified / renamed /
+   ambiguous; pairs matched to a dummy = added/removed. Identical
+   instances matched by position first (minimum total displacement).
+   Output is a list of per-attribute change records (D6). Tests:
+   ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
+   added, all parts renamed) → exactly those five changes; bolt pattern
+   with nothing moved → zero reported moves; one part deleted and an
+   unrelated part added → one removed + one added, never one "modified";
+   left bracket swapped for right bracket → reported as a change.
+6. **Text diff report + demo (end of week 2).** Human-readable changelog
+   from two commits; record the 90-second demo. This is the
+   application-ready MVP: apply to Autodesk Montreal at this point, don't
+   wait for Phases 2–3.
+
+## Manifest schema (what a commit stores)
+
+```
+Commit
+  id            hash(tree, parents, author, timestamp, message)
+  tree          root hash of the assembly tree (content only)
+  parents       [commit_id]        (1 normally, 2 for merges)
+  message, author, timestamp
+
+AssemblyNode   (one per instance; part of the tree hash)
+  instance_id   stable within the commit only
+  part_ref      fingerprint_id -> PartRecord (content-addressed)
+  name          as exported
+  transform     4x4 relative to parent, raw floats in mm (quantized only
+                when hashing); world transform derived on load (D4)
+  parent        instance_id | null
+  children      [instance_id]
+  material      optional, as exported
+
+PartRecord     (immutable; stored once per unique fingerprint)
+  fingerprint_id
+  descriptors   volume, surface_area, obb_dims, centroid (principal-axis
+                frame), inertia_eigenvalues, handedness, face_count,
+                edge_count, cylinder_radii
+  material      optional
+  source_ref    pointer to stored geometry (STEP sub-shape / mesh)
+
+ChangeRecord   (diff output; not stored in commits)
+  kind          added | removed | moved | geometry_changed | renamed |
+                material_changed | restructured | ambiguous
+  before_ref    instance_id in commit A | null
+  after_ref     instance_id in commit B | null
+  detail        e.g. {distance_mm, direction} for moved,
+                {volume_delta, area_delta} for geometry_changed
+```
+
+One part can produce several ChangeRecords (moved + geometry_changed).
+Diff, merge, and the viewer all work on these records, never on a single
+per-part "modified" flag.
+
+Rules:
+- A commit ID covers content **and** history, as in Git. Two commits can
+  share a tree hash (revert, re-commit); they never share a commit ID.
+- PartRecords are content-addressed, so they never change after they are
+  written. Anything that varies per instance or per version (names,
+  transforms) lives on AssemblyNode.
+- Diff, merge, and viewer coloring consume this schema and nothing else.
+  Instance identity across commits is *derived* by the matcher, never
+  stored as truth.
+
+## Design decisions (added Dec 22, 2026)
+
+Written down now so the schema and Phase 1 code don't block them. Each is
+tagged with the phase where it gets built.
+
+- **D1. Matching cutoff (Phase 1, step 5).** Hungarian on a square matrix
+  matches everything, so a deleted bracket would get paired with a new
+  bolt and reported as "modified." Pad the cost matrix with dummy rows and
+  columns at a maximum cost; any real pair costlier than that is treated
+  as removed + added. The cutoff value comes from Phase 2 calibration;
+  Phase 1 uses a conservative placeholder.
+- **D2. Units (Phase 1, step 2).** STEP files can be in inches. Normalize
+  every length to mm at read time (OCC does this by default; a test with
+  an inch file confirms it), or one supplier file makes every part look
+  modified.
+- **D3. Mirrored parts (Phase 1, step 3).** Left and right versions of a
+  part have identical volume, area, and inertia eigenvalues. Add a
+  handedness descriptor (sign of a third-order moment in the principal
+  frame, or the determinant of the principal frame after a consistent
+  axis convention) so a mirror swap is a change, not "unchanged."
+- **D4. Subassemblies (schema now; diff roll-up Phase 2; merge Phase 3).**
+  - Transforms are stored relative to the parent. If a whole subassembly
+    moves, the diff reports one "subassembly moved 5mm" record, not one
+    per child part.
+  - Different exporters can flatten or regroup the same assembly. Leaf
+    parts are matched in world coordinates, so identity survives a
+    hierarchy change, and hierarchy changes are reported as their own
+    "restructured" record.
+- **D5. Relative tolerances (Phase 2, calibration).** A fixed absolute
+  tolerance is too strict for a housing and too loose for an M2 washer.
+  Each descriptor gets a relative tolerance with an absolute floor, both
+  set from measured re-export noise.
+- **D6. Attribute-level merge (schema/diff output now; merge Phase 3).**
+  - Diffs are lists of per-attribute ChangeRecords (see schema). A part
+    moved on branch A and reshaped on branch B is not a conflict; both
+    changes apply. Only the same attribute changed differently on both
+    branches is a conflict. The same attribute changed identically
+    auto-resolves.
+  - If both branches add a new part, run the matcher on A's additions
+    against B's additions. The same part added at the same place on both
+    merges into one instance, not two duplicates.
+
+## What it does
+
+1. **Commit.** Ingest a STEP assembly via OpenCascade, fingerprint every
+   part, store parts content-addressed (identical parts stored once), and
+   record the assembly as a tree over part instances and their transforms.
+2. **Semantic diff.** Compare two commits and produce a readable changelog:
+   parts added/removed, moved (distance/direction), modified (volume,
+   surface area, OBB deltas), quantities changed, ambiguous matches listed
+   as such. Mass and material changes are reported only when the STEP file
+   carries material/density data (many don't). Plus a visual diff in the
+   APS Viewer: green = added, red = removed, yellow = modified, blue =
+   moved.
+   - *Stretch sub-feature:* cylindrical-face matching across versions so a
+     modified part can report "hole Ø6→Ø8" instead of just "volume
+     changed." Draftwright already does feature-level diffs, so this is
+     catch-up, not differentiation; keep it a stretch goal.
+3. **Branch.** Fork a design thread to explore a variant without touching
+   main.
+4. **Merge.** Three-way merge at the attribute level (D6). Changes to
+   different parts, or to different attributes of the same part (moved on
+   one branch, reshaped on the other), merge cleanly. The same attribute
+   changed differently on both branches is a conflict, shown with both
+   versions. The same attribute changed identically auto-resolves, as in
+   Git. Identical additions on both branches merge into one instance.
+   - *Named limitation:* disjoint part sets can still conflict physically
+     (branch A moves the bracket, branch B adds bolts through the old hole
+     position: clean merge, wrong assembly). A bounding-box interference
+     check after merge is the stretch goal that catches the crude version.
+5. **History.** Version graph UI plus a Git-shaped CLI
+   (`init / commit / branch / diff / merge / log`).
+
+## How it works: the hard parts, with known traps
+
+- **Part fingerprinting.** CAD exports are non-deterministic: re-export the
+  same part and the bytes, tessellation, and float noise change, so
+  identity can't be a file hash. Fingerprint = geometric descriptors
+  (volume, surface area, OBB dims, centroid, inertia eigenvalues) +
+  material if present, with face/edge counts as a weak secondary signal.
+  - Trap: quantize-then-hash breaks at bucket edges (9.9999 vs 10.0001 go
+    to different buckets, so a pure re-export reads as a change). Fix: hash
+    only as a fast exact-match check; real decisions compare descriptor
+    vectors with tolerances.
+  - Trap: orientation. Bbox and centroid must be computed in the
+    principal-axis frame, or a rotated or redrawn part reads as modified
+    (seen in the Dec 22 measurement). Symmetric parts have ambiguous
+    principal axes, a real failure mode to measure.
+  - Trap: transforms carry float noise. Quantize them only when they enter
+    a hash; store raw values so "moved 3.2mm" stays precise.
+  - Trap: different kernels split faces differently (one tool writes a
+    cylinder as one periodic face, another as two half faces). Face/edge
+    counts can differ across tools on unchanged parts, so they never decide
+    identity or "modified" on their own. Volume, area, and inertia are the
+    stable signals.
+- **Part identity matching across versions.** The core problem: in version
+  B, is this the same bolt moved 3mm, a modified bolt, or a new bolt?
+  Similarity scoring over descriptors, name, and position, matched
+  globally (Hungarian algorithm), then classified unchanged / moved /
+  modified / renamed / ambiguous; unmatched = added/removed.
+  - Trap: identical instances. Ten identical bolts have identical
+    fingerprints, so shape can't tell them apart. Without a
+    position-dominant cost for same-fingerprint parts, the matcher reports
+    "bolt 3 moved 40mm, bolt 7 moved 40mm" when nothing moved. Identical
+    instances are matched by minimum total displacement first; only
+    leftovers count as added/removed.
+  - Ambiguity: when two or more candidates score within tolerance of each
+    other (symmetric parts, near-duplicates), report "ambiguous" instead of
+    letting the Hungarian pick silently. Measured as its own category.
+  - Three-way merge needs consistent matching base→A and base→B, one more
+    place matching errors can spread, so consistency checks are required.
+- **Assembly tree hashing.** Merkle-style tree over part instances, as a
+  design choice for content identity. Not a performance claim: demo
+  assemblies are 10 to 50 parts and mostly flat, so pruning saves nothing
+  measurable at this scale.
+- **Merge semantics.** Three-way merge over the part graph with explicit
+  conflict detection. Scope limit: merge produces a merged assembly
+  manifest and conflict report. Regenerating a native CAD file from a
+  merge is the genuinely unsolved industry problem and is out of scope.
+
+## Tech stack
+
+- **Geometry:** OpenCascade via CadQuery + OCP (pip). Assemblies read with
+  STEPCAFControl_Reader + XCAF document.
+- **Engine:** Python for fingerprinting, matching, diff, merge; FastAPI for
+  the service layer.
+- **Storage:** content-addressed object store (filesystem/SQLite for v1),
+  commit/branch refs like Git.
+- **Frontend:** React + APS Viewer for visual diff and history graph. The
+  Viewer needs a Model Derivative translation (STEP to SVF), and node names
+  and structure from that translation may not match what OCC reads, so
+  mapping internal part IDs to Viewer dbIds is budgeted as its own task.
+  - Fallback: if the mapping stalls, render OCC tessellation directly in
+    three.js. That loses the "built on APS" angle, so APS is tried first,
+    but it can't block the demo.
+- **CLI:** Python, Git-shaped commands.
+
+## Scope and timeline
+
+- **Phase 1, MVP (~2 weeks):** steps 1–6 above. Apply when step 6 works.
+- **Phase 2 (~2 weeks):** commits/branches storage, visual diff in APS
+  Viewer (incl. dbId mapping, three.js fallback if needed), history graph
+  UI. Includes **tolerance calibration** as an explicit step: measure
+  descriptor noise across re-exports of identical models from Fusion
+  (ShapeManager) and Onshape (Parasolid), read with OCC, on prismatic,
+  curved, and freeform parts; set matching/classification thresholds from
+  the measured noise, not from guesses.
+- **Phase 3 (~1 to 2 weeks):** three-way merge + conflict detection,
+  interference-check stretch goal, CLI polish, evaluation write-up.
+
+Total: **5 to 6 weeks part-time.**
+
+## Evaluation
+
+- Generate test assemblies with CadQuery; ground truth for known changes
+  (moved part, resized hole, added fasteners) comes free from the
+  generating script.
+- Material changes: first check whether material/density survives the
+  CadQuery → STEP → OCC round trip. If not, test material detection only on
+  STEP files that carry it, or state it as unsupported.
+- Measure against ground truth: precision/recall of change detection,
+  identity-matching accuracy, ambiguity rate, false-change rate on pure
+  re-exports (target: zero; that's the fingerprinting test).
+- Cross-kernel re-exports: the same model from Fusion and Onshape. FreeCAD
+  doesn't count, since it runs on the same OCC kernel used to read the
+  files. This is where the face-splitting trap shows up, so report it.
+- Required cases: identical-instance bolt pattern with nothing moved (zero
+  reported moves), identical components modified differently, a part
+  rotated 45° with no other change (zero reported modifications), a
+  mirror swap (reported as a change), a delete plus an unrelated add (never
+  reported as "modified"), an inch export of an unchanged model (zero
+  changes), a whole subassembly moved (one record, not N), and the same
+  assembly exported with a different hierarchy (parts matched, hierarchy
+  reported as restructured).
+- Report failure modes (symmetric parts, ambiguous principal axes, heavily
+  modified parts) with numbers, not adjectives.
+
+## Demo scenario
+
+A gearbox modeled for the project (not team CAD; Formula Electric designs
+are internal IP unless the team explicitly approves public use). Branch A:
+thicken the bracket, move a mounting hole. Branch B: add two bolts to an
+existing bolt pattern. Show each branch's semantic diff, merge cleanly,
+then edit the same part differently on both branches and show the conflict
+flag. Ninety seconds.
+
+## Why Autodesk cares
+
+- Autodesk previewed Branch & Merge in Fusion 360 in 2017, at the file
+  level, and pulled it. "You tried this, here's why it's hard, here's how I
+  scoped around it" shows more product sense than pretending the space is
+  empty.
+- The neutral-exchange framing targets the world Autodesk customers
+  actually live in: supplier STEP files and mixed-vendor assemblies, where
+  no persistent IDs exist and identity has to be reconstructed.
+- Every component is interview-defensible: descriptor matching, assignment
+  algorithms, content addressing, three-way merge. Systems fundamentals,
+  with measured failure modes.
+- Confirmed against the posting (req. 26WD102147, Intern, Cloud Developer,
+  Montreal, May 3 to Aug 20, 2027): the team builds cloud-based Computing
+  and Data Management technologies, so naming that area is safe. Preferred
+  qualifications name Java, Ansible/Docker/Jenkins, and experience with Git
+  or equivalent distributed revision control; this project answers that
+  line directly. Minimum qualifications stress unit testing / TDD, so the
+  evaluation section and CI should be visible in the application.
+
+## Application / LinkedIn angle
+
+Application line: "Autodesk's 2017 branching preview for Fusion tracked
+whole files. I built version control that diffs and merges at the part
+level, for STEP assemblies where no vendor database exists, and measured
+where it breaks."
+
+LinkedIn post: the `bracket_FINAL_v7_REAL.step` hook, the 2017 preview
+story, the visual diff demo, one honest limitation, link to the repo.
+
+## Risks and honest limitations
+
+- OCC setup and STEP parsing depth are the schedule risks; Phase 1 is
+  gated on them.
+- Identity matching will fail or report "ambiguous" on some symmetric or
+  heavily modified parts. Measured and reported, not hidden.
+- Material and mass reporting depend on what the STEP file carries; many
+  carry nothing.
+- Merge output is a manifest + conflict report, not a regenerated native
+  CAD file. Physical interference after a clean merge is a named
+  limitation with a stretch-goal check.
+- APS free-tier limits apply to Model Derivative translations; cache them
+  and keep demo assemblies small.
