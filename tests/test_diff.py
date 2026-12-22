@@ -6,7 +6,15 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 from fixtures.make_drive_plate import INCH_FILE, MM_FILE
-from fixtures.make_diff_cases import BLOCK_MOVE, BLOCK_RESHAPED, BLOCK_SIZE, BOLT_NAME_SWAP, BRACKET_TURN_DEG
+from fixtures.make_diff_cases import (
+    BLOCK_MOVE,
+    BLOCK_RESHAPED,
+    BLOCK_SIZE,
+    BOLT_NAME_SWAP,
+    BRACKET_TURN_DEG,
+    PLATE_MATERIAL,
+    PLATE_MATERIAL_SWAPPED,
+)
 from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_parts import FILES
@@ -130,3 +138,15 @@ def test_numeric_or_empty_names_are_never_a_rename():
     pose = tuple(map(tuple, np.eye(4)))
     for before, after in (("8", "16"), ("", "bracket"), ("bracket", "")):
         assert _pair_records(Leaf(0, before, "p", d, pose, pose), Leaf(1, after, "p", d, pose, pose)) == []
+
+
+# --- material_changed -------------------------------------------------------
+
+
+def test_material_swap_alone_gives_one_material_record(repo):
+    (record,) = _diff(repo, DIFF["base"], DIFF["material_swapped"])
+    assert record.kind == "material_changed"
+    assert record.detail == {
+        "before": {"name": PLATE_MATERIAL, "has_density": True},
+        "after": {"name": PLATE_MATERIAL_SWAPPED, "has_density": True},
+    }

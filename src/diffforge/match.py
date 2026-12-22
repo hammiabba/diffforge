@@ -70,6 +70,8 @@ class Leaf:
     pose: tuple[tuple[float, ...], ...]  # 4x4 world pose of the canonical frame, mm
     # 4x4 world transform of the instance's definition frame, as exported.
     placement: tuple[tuple[float, ...], ...] | None = None
+    material: str | None = None
+    has_density: bool = False
 
     @property
     def position(self) -> tuple[float, float, float]:
@@ -217,7 +219,16 @@ def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
         if node.part_ref not in parts:
             parts[node.part_ref] = repo.read_part(node.part_ref).descriptors
         pose = world[-1] @ np.array(node.frame)
-        leaf = Leaf(node.instance_id, node.name, node.part_ref, parts[node.part_ref], _tuple(pose), _tuple(world[-1]))
+        leaf = Leaf(
+            node.instance_id,
+            node.name,
+            node.part_ref,
+            parts[node.part_ref],
+            _tuple(pose),
+            _tuple(world[-1]),
+            node.material,
+            node.has_density,
+        )
         out.append(leaf)
     return out
 

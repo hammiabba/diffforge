@@ -288,6 +288,8 @@ step ends with something runnable and a test.
        counts, which never decide "changed" on their own.
      - renamed: names differ and both are meaningful (not empty, not
        purely numeric).
+     - material_changed: the material name or whether a density is
+       given differs.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern
@@ -365,6 +367,8 @@ ChangeRecord   (diff output; not stored in commits)
                   cylinder_radii: {removed: [...], added: [...]}}
                   (distinct radii, not face-to-face hole matching)
                 renamed: {before, after}
+                material_changed: {before, after}, each {name,
+                  has_density}
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).

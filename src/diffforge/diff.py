@@ -53,6 +53,12 @@ def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
     # Empty names and OCC's numeric fallbacks ('8') are not real names.
     if meaningful_name(a.name) and meaningful_name(b.name) and a.name != b.name:
         records.append(ChangeRecord("renamed", a.instance_id, b.instance_id, {"before": a.name, "after": b.name}))
+    if (a.material, a.has_density) != (b.material, b.has_density):
+        detail = {
+            "before": {"name": a.material, "has_density": a.has_density},
+            "after": {"name": b.material, "has_density": b.has_density},
+        }
+        records.append(ChangeRecord("material_changed", a.instance_id, b.instance_id, detail))
     return records
 
 
