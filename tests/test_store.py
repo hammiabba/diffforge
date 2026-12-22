@@ -1,0 +1,174 @@
+"""Manifest and content-addressed store (spec step 4)."""
+
+import dataclasses
+import stat
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fixtures.make_drive_plate import BOLTS, INCH_FILE, MM_FILE
+from fixtures.make_parts import FILES
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
+
+from diffforge import model
+from diffforge.descriptors import mismatches
+from diffforge.ingest import load_assembly
+from diffforge.store import Repo
+
+AUTHOR = "Test Author <test@example.com>"
+
+
+class FixedClock:
+    """Starts at a fixed time and ticks one second per commit."""
+
+    def __init__(self):
+        self.now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(seconds=1)
+        return self.now
+
+
+@pytest.fixture
+def repo(tmp_path) -> Repo:
+    return Repo.init(tmp_path, author=AUTHOR, clock=FixedClock())
+
+
+def _objects(repo: Repo) -> dict:
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.objects.iterdir()}
+
+
+def test_same_file_twice_same_tree_new_commit_id(repo):
+    first = repo.commit(MM_FILE, "first")
+    second = repo.commit(MM_FILE, "second")
+    assert second.tree == first.tree
+    assert second.id != first.id
+    assert second.parents == (first.id,)
+
+
+def test_revert_reuses_tree_hash_under_new_id(repo):
+    a = repo.commit(MM_FILE, "A")
+    b = repo.commit(FILES["l_bracket"], "B")
+    reverted = repo.commit(MM_FILE, "back to A")
+    assert b.tree != a.tree
+    assert reverted.tree == a.tree
+    assert reverted.id not in {a.id, b.id}
+
+
+def test_commit_id_is_reproducible_from_its_fields(tmp_path):
+    ids = [
+        Repo.init(tmp_path / name, author=AUTHOR, clock=FixedClock()).commit(MM_FILE, "same").id
+        for name in ("one", "two")
+    ]
+    assert ids[0] == ids[1]
+
+
+def test_identical_bolts_share_one_part_record(repo):
+    tree = repo.read_tree(repo.commit(MM_FILE, "drive plate").tree)
+    bolts = [n for n in tree.nodes if n.name in BOLTS]
+    assert len(bolts) == 4
+    assert len({b.part_ref for b in bolts}) == 1
+    # plate, bolt, bracket, motor
+    assert len(repo.parts()) == 4
+
+
+def test_tree_round_trips_names_structure_and_raw_transforms(repo):
+    assembly = load_assembly(MM_FILE)
+    tree = repo.read_tree(repo.commit(MM_FILE, "drive plate").tree)
+    assert len(tree.nodes) == len(assembly.instances)
+    for instance in assembly.instances:
+        (node,) = [n for n in tree.nodes if n.name == instance.name]
+        # Raw, not quantized: exactly the loader's floats.
+        assert node.transform == tuple(tuple(row) for row in instance.transform.tolist())
+        assert node.material == instance.material
+        parent = None if node.parent is None else tree.nodes[node.parent].name
+        expected_parent = None if instance.parent is None else assembly.instances[instance.parent].name
+        assert parent == expected_parent
+        assert (node.part_ref is None) == (not instance.is_leaf)
+
+
+def test_inch_export_after_mm_adds_no_part_records(repo):
+    repo.commit(MM_FILE, "mm")
+    before = {p.fingerprint_id for p in repo.parts()}
+    repo.commit(INCH_FILE, "inch")
+    assert {p.fingerprint_id for p in repo.parts()} == before
+
+
+def test_reordered_children_keep_the_tree_hash(repo):
+    assembly = load_assembly(MM_FILE)
+    first = repo.commit_assembly(assembly, "export order")
+    for instance in assembly.instances:
+        instance.children.reverse()
+    second = repo.commit_assembly(assembly, "reversed order")
+    assert second.tree == first.tree
+
+
+def test_changed_transform_changes_the_tree_hash(repo):
+    assembly = load_assembly(MM_FILE)
+    first = repo.commit_assembly(assembly, "original")
+    assembly.by_name("bolt_1")[0].transform[0, 3] += 0.01
+    second = repo.commit_assembly(assembly, "bolt moved 0.01 mm")
+    assert second.tree != first.tree
+
+
+def test_stored_brep_reloads_with_same_volume(repo):
+    repo.commit(MM_FILE, "drive plate")
+    for record in repo.parts():
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(repo.read_shape(record.source_ref), props)
+        assert props.Mass() == pytest.approx(record.descriptors.volume, rel=1e-9)
+
+
+def test_committing_never_mutates_existing_objects(repo):
+    repo.commit(MM_FILE, "first")
+    before = _objects(repo)
+    repo.commit(INCH_FILE, "inch")
+    repo.commit(FILES["l_bracket"], "other part")
+    repo.commit(MM_FILE, "first again")
+    after = _objects(repo)
+    for name, content in before.items():
+        assert after[name] == content, name
+    for path in repo.objects.iterdir():
+        assert not path.stat().st_mode & stat.S_IWUSR, path.name
+
+
+def test_key_miss_falls_back_to_tolerance_match(repo):
+    repo.commit(MM_FILE, "drive plate")
+    stored = repo.parts()[0]
+    # 5e-7 relative: inside REL_TOL, but enough to change the 8th digit.
+    nudged = dataclasses.replace(stored.descriptors, volume=stored.descriptors.volume * (1 + 5e-7))
+    assert model.fingerprint(nudged) != stored.fingerprint_id
+    assert mismatches(nudged, stored.descriptors) == []
+    assert repo._find_matching_part(nudged) == stored.fingerprint_id
+
+
+def test_material_is_part_of_part_identity(repo):
+    repo.commit(MM_FILE, "drive plate")
+    stored = [p for p in repo.parts() if p.descriptors.material == "steel"][0]
+    other = dataclasses.replace(stored.descriptors, material="aluminium")
+    assert model.fingerprint(other) != stored.fingerprint_id
+    assert repo._find_matching_part(other) is None
+
+
+def test_log_and_read_commit(repo):
+    first = repo.commit(MM_FILE, "first")
+    second = repo.commit(FILES["l_bracket"], "second")
+    assert [c.id for c in repo.log()] == [second.id, first.id]
+    assert repo.read_commit(first.id) == first
+    assert first.author == AUTHOR
+    assert first.timestamp == "2026-12-22T12:00:01+00:00"
+
+
+def test_reopening_a_repo_sees_its_history(repo, tmp_path):
+    commit = repo.commit(MM_FILE, "first")
+    assert Repo(tmp_path, author=AUTHOR).head() == commit.id
+
+
+def test_init_refuses_an_existing_repo(repo, tmp_path):
+    with pytest.raises(FileExistsError):
+        Repo.init(tmp_path)
+
+
+def test_open_refuses_a_plain_directory(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        Repo(tmp_path / "nothing")
