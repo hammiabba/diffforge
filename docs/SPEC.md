@@ -152,10 +152,29 @@ step ends with something runnable and a test.
 3. **Descriptors (days 3–5).** Per part, in the principal-axis frame:
    volume, area, OBB dims, centroid, inertia eigenvalues, handedness sign
    (D3), face/edge counts (weak signal), cylindrical radii (cheap to
-   collect now; hole-level reporting stays a stretch goal). Tests: Fusion
-   vs CadQuery test parts produce matching descriptor vectors; a
-   45°-rotated copy also matches (the Dec 22 measurement as a regression
-   test); a mirrored copy matches on everything except handedness.
+   collect now; hole-level reporting stays a stretch goal).
+   - Frame: origin at the centroid, axes are the inertia eigenvectors in
+     ascending eigenvalue order, each axis pointed so the third moment
+     along it is positive. With the origin at the centroid, "centroid in
+     the principal frame" would always be zero, so the centroid
+     descriptor is the centroid's offset from the OBB centre, in that
+     frame.
+   - GProp stops at second-order moments, so the third moments are
+     integrated over a fine boundary triangulation. They only fix axis
+     signs and detect symmetry; every other value is exact B-rep math.
+   - If two eigenvalues are nearly equal (cylinder, cube) or a third
+     moment is nearly zero (part symmetric along that axis), the frame
+     can't be fixed: `axes_ambiguous` is set and handedness is unknown,
+     never guessed. A separate `inertia_degenerate` flag marks the
+     eigenvalue tie, where OBB dims and centroid offset depend on an
+     arbitrary axis choice. Unknown handedness is never reported as a
+     change.
+
+   Tests: Fusion vs CadQuery test parts produce matching descriptor
+   vectors (the Dec 22 measurement as a regression test); a 45°-rotated
+   copy also matches; a mirrored L-bracket matches on everything except
+   handedness; a cylinder is flagged ambiguous with unknown handedness;
+   the inch and mm drive_plate exports match per part.
 4. **Manifest + content addressing (days 5–7).** Commit / Tree /
    AssemblyNode / PartRecord per the schema below. Fingerprint = descriptor
    vector; hash only as exact-match fast path, tolerance comparison for
@@ -201,10 +220,12 @@ AssemblyNode   (one per instance; part of the tree hash)
 
 PartRecord     (immutable; stored once per unique fingerprint)
   fingerprint_id
-  descriptors   volume, surface_area, obb_dims, centroid (principal-axis
-                frame), inertia_eigenvalues, handedness, face_count,
+  descriptors   volume, surface_area, obb_dims, centroid (offset from
+                the OBB centre, principal-axis frame),
+                inertia_eigenvalues, handedness (+1, -1 or unknown),
+                axes_ambiguous, inertia_degenerate, face_count,
                 edge_count, cylinder_radii
-  material      optional
+  material      optional: name, and whether the file gives a density
   source_ref    pointer to stored geometry (STEP sub-shape / mesh)
 
 ChangeRecord   (diff output; not stored in commits)
@@ -247,9 +268,11 @@ tagged with the phase where it gets built.
   modified.
 - **D3. Mirrored parts (Phase 1, step 3).** Left and right versions of a
   part have identical volume, area, and inertia eigenvalues. Add a
-  handedness descriptor (sign of a third-order moment in the principal
-  frame, or the determinant of the principal frame after a consistent
-  axis convention) so a mirror swap is a change, not "unchanged."
+  handedness descriptor so a mirror swap is a change, not "unchanged."
+  Built as: orient each principal axis so the third moment along it is
+  positive, then handedness = sign of the frame's determinant. A part
+  with a mirror symmetry (like the Fusion test block) is its own mirror
+  image; its frame can't be fixed and its handedness is unknown.
 - **D4. Subassemblies (schema now; diff roll-up Phase 2; merge Phase 3).**
   - Transforms are stored relative to the parent. If a whole subassembly
     moves, the diff reports one "subassembly moved 5mm" record, not one

@@ -1,0 +1,253 @@
+"""Per-part geometric descriptors, independent of how the part is placed or drawn.
+
+Every descriptor is computed in the part's principal-axis frame, so moving,
+rotating or redrawing a part along another axis leaves it unchanged. Only a
+mirror image changes it, and only in `handedness` (D3).
+
+Principal-axis frame convention:
+- Origin at the centroid. Axes are the eigenvectors of the inertia tensor
+  about the centroid, ordered by ascending eigenvalue (axis 1 has the
+  smallest moment of inertia, so it is usually the part's long direction).
+- Each axis points the way the part's third moment along it is positive:
+  integral of u**3 dV > 0, where u is the coordinate along that axis.
+- If two eigenvalues are nearly equal (cylinder, cube) the axes in that
+  plane are arbitrary, and if a third moment is nearly zero (part symmetric
+  along that axis) its sign is arbitrary. Either way `axes_ambiguous` is
+  set and `handedness` is None. It is never guessed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GeomAbs import GeomAbs_Cylinder
+from OCP.gp import gp_Trsf
+from OCP.GProp import GProp_GProps
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopExp import TopExp
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS, TopoDS_Shape
+from OCP.TopTools import TopTools_IndexedMapOfShape
+
+from diffforge.ingest import Instance
+
+# Placeholders until tolerance calibration in Phase 2 (D5).
+EIGEN_GAP_TOL = 1e-3  # eigenvalue gap, relative to the largest eigenvalue
+SKEW_TOL = 1e-3  # |third moment| / (V * sigma**3), dimensionless
+REL_TOL = 1e-6  # descriptor comparison, relative
+ABS_TOL = 1e-6  # descriptor comparison, absolute floor for values near zero
+
+# Mesh fineness for the third moments, relative to the part's size.
+MESH_DEFLECTION = 1e-3
+MESH_ANGLE = 0.1  # radians
+
+
+@dataclass(frozen=True)
+class Descriptors:
+    volume: float  # mm^3
+    surface_area: float  # mm^2
+    obb_dims: tuple[float, float, float]  # mm, extents along principal axes 1, 2, 3
+    centroid: tuple[float, float, float]  # mm, centroid relative to the OBB centre, principal frame
+    inertia_eigenvalues: tuple[float, float, float]  # mm^5 (unit density), ascending
+    handedness: int | None  # +1 or -1; None when axes_ambiguous
+    axes_ambiguous: bool
+    inertia_degenerate: bool  # eigenvalue tie: obb_dims and centroid depend on an arbitrary axis choice
+    face_count: int  # weak signal: kernels split faces differently
+    edge_count: int  # weak signal
+    cylinder_radii: tuple[float, ...]  # mm, one per cylindrical face, ascending
+    material: str | None = None
+    has_density: bool = False
+
+
+# Geometry only; material is compared separately (material_changed in D6).
+GEOMETRY_FIELDS = [
+    "volume",
+    "surface_area",
+    "obb_dims",
+    "centroid",
+    "inertia_eigenvalues",
+    "handedness",
+    "face_count",
+    "edge_count",
+    "cylinder_radii",
+]
+
+
+def describe(instance: Instance) -> Descriptors:
+    return describe_shape(instance.shape, instance.material, instance.has_density)
+
+
+def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density: bool = False) -> Descriptors:
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props)
+    volume = props.Mass()
+    if volume <= 0:
+        raise ValueError("descriptors need a closed solid with positive volume")
+    c = props.CentreOfMass()
+    centroid = np.array([c.X(), c.Y(), c.Z()])
+    m = props.MatrixOfInertia()  # about the centroid
+    inertia = np.array([[m.Value(i, j) for j in (1, 2, 3)] for i in (1, 2, 3)])
+
+    surface = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, surface)
+
+    eigenvalues, axes = np.linalg.eigh(inertia)  # ascending, axes as columns
+    inertia_degenerate = bool(np.any(np.diff(eigenvalues) < EIGEN_GAP_TOL * eigenvalues[-1]))
+
+    # Second moment along axis k from the principal moments, exactly:
+    # integral of u_k**2 dV = trace(I) / 2 - lambda_k.
+    second = eigenvalues.sum() / 2 - eigenvalues
+    sigma = np.sqrt(second / volume)
+    skew = _third_moments(shape, centroid, axes) / (volume * sigma**3)
+    sign_fixed = np.abs(skew) > SKEW_TOL
+    axes = axes * np.where(skew < 0, -1.0, 1.0)
+
+    axes_ambiguous = inertia_degenerate or not bool(sign_fixed.all())
+    handedness = None if axes_ambiguous else int(round(np.linalg.det(axes)))
+
+    obb_dims, offset = _oriented_box(shape, centroid, axes)
+    # Along an axis whose sign is arbitrary, only the size of the offset is
+    # meaningful.
+    offset = np.where(sign_fixed, offset, np.abs(offset))
+
+    return Descriptors(
+        volume=float(volume),
+        surface_area=float(surface.Mass()),
+        obb_dims=tuple(float(v) for v in obb_dims),
+        centroid=tuple(float(v) for v in offset),
+        inertia_eigenvalues=tuple(float(v) for v in eigenvalues),
+        handedness=handedness,
+        axes_ambiguous=axes_ambiguous,
+        inertia_degenerate=inertia_degenerate,
+        face_count=_count(shape, TopAbs_FACE),
+        edge_count=_count(shape, TopAbs_EDGE),
+        cylinder_radii=_cylinder_radii(shape),
+        material=material,
+        has_density=has_density,
+    )
+
+
+def mismatches(a: Descriptors, b: Descriptors, rel_tol: float = REL_TOL, abs_tol: float = ABS_TOL) -> list[str]:
+    """Names of geometry descriptors that differ beyond tolerance."""
+    out = []
+    for name in GEOMETRY_FIELDS:
+        x, y = getattr(a, name), getattr(b, name)
+        if name == "handedness":
+            # Unknown handedness is not evidence of a change.
+            differ = x is not None and y is not None and x != y
+        elif isinstance(x, int):
+            differ = x != y
+        else:
+            x, y = np.atleast_1d(x), np.atleast_1d(y)
+            differ = x.shape != y.shape or not np.allclose(x, y, rtol=rel_tol, atol=abs_tol)
+        if differ:
+            out.append(name)
+    return out
+
+
+def _third_moments(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray) -> np.ndarray:
+    """Integral of u**3 dV along each axis, from a triangulation of the boundary.
+
+    GProp only goes up to second-order moments. Each boundary triangle and
+    the centroid form a tetrahedron, and for a linear function u over a
+    tetrahedron with vertex values u0..u3, the integral of u**3 is
+    V / 20 * h3(u0, u1, u2, u3), where h3 is the sum of all degree-3
+    monomials. Here u0 = 0 at the centroid. Signed tetrahedron volumes make
+    the sum exact for the mesh.
+    """
+    meshed = BRepBuilderAPI_Copy(shape, True, False).Shape()  # leave the caller's shape unmeshed
+    size = _diagonal(shape)
+    BRepMesh_IncrementalMesh(meshed, MESH_DEFLECTION * size, False, MESH_ANGLE, True)
+
+    triangles = []
+    faces = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(meshed, TopAbs_FACE, faces)
+    for i in range(1, faces.Extent() + 1):
+        face = TopoDS.Face_s(faces.FindKey(i))
+        location = TopLoc_Location()
+        mesh = BRep_Tool.Triangulation_s(face, location)
+        if mesh is None:
+            raise ValueError("could not triangulate a face for the third moments")
+        trsf = location.Transformation()
+        nodes = np.array(
+            [[p.X(), p.Y(), p.Z()] for p in (mesh.Node(n).Transformed(trsf) for n in range(1, mesh.NbNodes() + 1))]
+        )
+        index = np.array([mesh.Triangle(t).Get() for t in range(1, mesh.NbTriangles() + 1)]) - 1
+        if face.Orientation() == TopAbs_REVERSED:
+            index = index[:, [0, 2, 1]]
+        triangles.append(nodes[index])
+    centred = np.concatenate(triangles) - centroid  # (n triangles, 3 vertices, xyz)
+    # Volumes before projecting: if `axes` is left-handed, projecting first
+    # would flip the sign of every determinant.
+    volumes = np.linalg.det(centred) / 6  # signed volume of (centroid, a, b, c)
+    tris = centred @ axes  # vertex coordinates along each principal axis
+    mesh_volume = volumes.sum()
+    true_volume = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, true_volume)
+    if not np.isclose(mesh_volume, true_volume.Mass(), rtol=1e-2):
+        raise ValueError("triangulation does not enclose the solid's volume")
+
+    a, b, c = tris[:, 0, :], tris[:, 1, :], tris[:, 2, :]
+    h3 = (
+        a**3 + b**3 + c**3
+        + a**2 * (b + c) + b**2 * (a + c) + c**2 * (a + b)
+        + a * b * c
+    )  # fmt: skip
+    return (volumes[:, None] / 20 * h3).sum(axis=0)
+
+
+def _oriented_box(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Box extents along the principal axes, and the centroid relative to the box centre."""
+    # gp_Trsf only holds proper rotations, so flip the third axis if the
+    # oriented frame is left-handed and flip that offset back afterwards.
+    rotation = axes.copy()
+    flip = np.linalg.det(rotation) < 0
+    if flip:
+        rotation[:, 2] *= -1
+
+    # Map part coordinates to principal coordinates: p' = R^T (p - c).
+    to_frame = np.eye(4)[:3]
+    to_frame[:, :3] = rotation.T
+    to_frame[:, 3] = -rotation.T @ centroid
+    trsf = gp_Trsf()
+    trsf.SetValues(*(float(v) for v in to_frame.ravel()))
+
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape.Moved(TopLoc_Location(trsf)), box, False, False)
+    lo, hi = np.array(box.Get()[:3]), np.array(box.Get()[3:])
+    offset = -(lo + hi) / 2  # the centroid sits at the frame origin
+    if flip:
+        offset[2] *= -1
+    return hi - lo, offset
+
+
+def _diagonal(shape: TopoDS_Shape) -> float:
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
+    return float(np.linalg.norm([xmax - xmin, ymax - ymin, zmax - zmin]))
+
+
+def _count(shape: TopoDS_Shape, kind) -> int:
+    found = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, kind, found)
+    return found.Extent()
+
+
+def _cylinder_radii(shape: TopoDS_Shape) -> tuple[float, ...]:
+    faces = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_FACE, faces)
+    radii = []
+    for i in range(1, faces.Extent() + 1):
+        surface = BRepAdaptor_Surface(TopoDS.Face_s(faces.FindKey(i)))
+        if surface.GetType() == GeomAbs_Cylinder:
+            radii.append(surface.Cylinder().Radius())
+    return tuple(sorted(radii))
