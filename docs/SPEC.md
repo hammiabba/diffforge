@@ -337,8 +337,8 @@ ChangeRecord   (diff output; not stored in commits)
                 material_changed | restructured | ambiguous
   before_ref    instance_id in commit A | null
   after_ref     instance_id in commit B | null
-  detail        e.g. {distance_mm, direction} for moved,
-                {volume_delta, area_delta} for geometry_changed
+  detail        per kind:
+                added / removed: {name}
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).

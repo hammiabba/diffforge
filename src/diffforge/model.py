@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 
 from diffforge.descriptors import ABS_TOL, GEOMETRY_FIELDS, REL_TOL, Descriptors
 
@@ -63,6 +63,16 @@ class Tree:
     hash: str
     nodes: tuple[AssemblyNode, ...]  # depth-first, indexed by instance_id
     roots: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ChangeRecord:
+    """One changed attribute of one instance (D6); diff output, never stored."""
+
+    kind: str  # added | removed | moved | geometry_changed | renamed | material_changed | ambiguous
+    before_ref: int | None  # instance_id in the first commit
+    after_ref: int | None  # instance_id in the second commit
+    detail: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
