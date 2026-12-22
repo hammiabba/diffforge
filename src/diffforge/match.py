@@ -30,6 +30,12 @@ from diffforge.store import Repo
 # Placeholder until Phase 2 calibration; unrelated parts in the fixtures
 # cost 0.67 or more, a part moved across the whole assembly costs 0.5.
 MAX_PAIR_COST = 0.6
+# If another assignment costs at most this much more than the chosen one,
+# the pick is not trusted and the pairs involved are reported ambiguous.
+# Placeholder until Phase 2 calibration; in the fixtures, swapping two
+# stacked shims that differ by 1% costs 0.0006 more or less than keeping
+# them, while the same swap compared against an unchanged copy costs 0.025.
+AMBIGUITY_MARGIN = 0.01
 # Stands in for "never pair these" in the padded matrix; scipy needs a
 # finite value.
 FORBIDDEN = 1e9
@@ -86,11 +92,44 @@ def match(before: list[Leaf], after: list[Leaf]) -> MatchResult:
     identical, rest_before, rest_after = _match_identical(before, after, size)
     pairs, removed, added = _assign(rest_before, rest_after, size)
     pairs = identical + pairs
+    unsure = _ambiguous(pairs, removed, added, before, after, size)
+    by_before = lambda p: p.before  # noqa: E731
     return MatchResult(
-        tuple(sorted(pairs, key=lambda p: p.before)),
+        tuple(sorted((p for i, p in enumerate(pairs) if i not in unsure), key=by_before)),
         tuple(sorted(b.instance_id for b in removed)),
         tuple(sorted(a.instance_id for a in added)),
+        tuple(sorted((p for i, p in enumerate(pairs) if i in unsure), key=by_before)),
     )
+
+
+def _ambiguous(
+    pairs: list[Pair], removed: list[Leaf], added: list[Leaf], before: list[Leaf], after: list[Leaf], size: float
+) -> set[int]:
+    """Indices of pairs whose pick is within AMBIGUITY_MARGIN of an alternative.
+
+    Two alternatives are checked for each chosen pair (b, a):
+    - swap partners with another pair (b2, a2): b-a2 and b2-a instead;
+    - give a up for an unmatched part: b-a2 with a2 added, or b2-a with b2
+      removed. The dummy costs are the same either way, so only the pair
+      costs differ.
+    """
+    leaf_before = {b.instance_id: b for b in before}
+    leaf_after = {a.instance_id: a for a in after}
+
+    def cost(b: int, a: int) -> float:
+        return pair_cost(leaf_before[b], leaf_after[a], size)
+
+    unsure = set()
+    for i, p in enumerate(pairs):
+        for j in range(i + 1, len(pairs)):
+            q = pairs[j]
+            if cost(p.before, q.after) + cost(q.before, p.after) - (p.cost + q.cost) <= AMBIGUITY_MARGIN:
+                unsure |= {i, j}
+        if any(cost(p.before, a.instance_id) - p.cost <= AMBIGUITY_MARGIN for a in added):
+            unsure.add(i)
+        if any(cost(b.instance_id, p.after) - p.cost <= AMBIGUITY_MARGIN for b in removed):
+            unsure.add(i)
+    return unsure
 
 
 def _match_identical(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pair], list[Leaf], list[Leaf]]:

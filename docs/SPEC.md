@@ -257,6 +257,16 @@ step ends with something runnable and a test.
    - Identical instances first: leaves with the same part_ref on both
      sides are paired by minimum total world-centroid displacement,
      ignoring names; leftovers join the global assignment (D1).
+   - Ambiguity: a chosen pair is not trusted, and is reported in
+     `ambiguous` instead of `matched`, if an alternative costs at most
+     AMBIGUITY_MARGIN = 0.01 (placeholder) more than the pick. The
+     alternatives are swapping partners with another chosen pair, or
+     giving the partner up for an unmatched part. Pair costs use the
+     full formula, so when names and positions of identical instances
+     point different ways the pairs come out ambiguous.
+   - Part A (built): matched, removed, added and ambiguous pairs, with
+     the tests below except the demo pair and the classification
+     records, which are part B.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern

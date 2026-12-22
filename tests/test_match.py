@@ -190,15 +190,18 @@ def test_reordered_and_renamed_bolts_pair_by_position(repo):
         assert pairs[base_name] == new_name
 
 
-def test_identical_instances_ignore_a_misleading_name_hint():
+def test_identical_instances_pair_by_displacement_not_by_name():
     # Two identical parts 1 mm apart whose names were swapped. The name hint
-    # (0.05 per pair) outweighs a 1 mm move in the global cost, but identical
-    # instances are paired by displacement, so neither is reported moved.
+    # (0.05 per pair) outweighs a 1 mm move in the global cost, which on its
+    # own would pair them crosswise. Identical instances are paired by
+    # displacement instead. Positions and names disagree, so the pick is
+    # also flagged ambiguous rather than trusted.
     shape = _shape(FILES["l_bracket"])
     before = [_leaf("left", (0, 0, 0), shape, "same", 0), _leaf("right", (1, 0, 0), shape, "same", 1)]
     after = [_leaf("right", (0, 0, 0), shape, "same", 10), _leaf("left", (1, 0, 0), shape, "same", 11)]
     result = match(before, after)
-    assert {(p.before, p.after) for p in result.matched} == {(0, 10), (1, 11)}
+    assert {(p.before, p.after) for p in result.ambiguous} == {(0, 10), (1, 11)}
+    assert result.matched == ()
 
 
 def test_extra_identical_instance_is_added(repo):
@@ -208,3 +211,29 @@ def test_extra_identical_instance_is_added(repo):
     result = match(before, after)
     assert [(p.before, p.after) for p in result.matched] == [(0, 11)]
     assert result.added == (10,)
+
+
+# --- ambiguity ------------------------------------------------------------
+
+
+def test_swapped_near_duplicate_shims_are_ambiguous(repo):
+    result, before, after, *_ = _match_files(repo, CASES["base"], CASES["shims_swapped"])
+    assert [before[p.before] for p in result.ambiguous] == ["shim", "shim"]
+    assert "shim" not in {before[p.before] for p in result.matched}
+    assert result.removed == result.added == ()
+
+
+def test_two_equally_good_candidates_are_ambiguous():
+    # One part before; after, two parts of the same shape at equal distance.
+    # Whichever the assignment picks, the other one is an equally good match.
+    shape = _shape(FILES["l_bracket"])
+    before = [_leaf("part", (0, 0, 0), shape, "p", 0)]
+    after = [_leaf("part", (1, 0, 0), shape, "q", 10), _leaf("part", (-1, 0, 0), shape, "r", 11)]
+    result = match(before, after)
+    assert result.matched == ()
+    assert len(result.ambiguous) == 1 and len(result.added) == 1
+
+
+def test_clear_pick_is_not_ambiguous(repo):
+    result, *_ = _match_files(repo, CASES["base"], CASES["bolts_reordered"])
+    assert result.ambiguous == ()
