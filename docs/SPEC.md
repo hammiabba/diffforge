@@ -179,10 +179,40 @@ step ends with something runnable and a test.
 4. **Manifest + content addressing (days 5–7).** Commit / Tree /
    AssemblyNode / PartRecord per the schema below. Fingerprint = descriptor
    vector; hash only as exact-match fast path, tolerance comparison for
-   real decisions. Identical parts stored once. Tests: committing the same
-   file twice yields the same **tree** hash but different commit IDs;
-   committing a re-export yields zero changes; reverting to an earlier
-   state reuses the old tree hash under a new commit ID.
+   real decisions. Identical parts stored once. Python API only (no CLI
+   yet): `Repo.init(path)`, `repo.commit(step_path, message)`,
+   `repo.log()`, `repo.read_commit(id)`, plus `read_tree`, `read_part`
+   and `read_shape`.
+   - Every hash is sha256 over canonical JSON (sorted keys, no
+     whitespace). Hashed payloads contain no floats: descriptors are
+     quantized to 8 significant-digit strings (finer than the comparison
+     tolerance, so equal keys always mean a tolerance match), transforms
+     to integer multiples of 1e-9 (rotation) and 1e-6 mm (translation).
+     Stored objects keep the raw floats.
+   - PartRecord key = hash of the quantized geometry descriptors plus
+     material. On a key miss, existing PartRecords are searched with the
+     tolerance comparison and a match is reused instead of storing a
+     near-duplicate. Geometry is stored as BRepTools ASCII (fixed format
+     version, no triangulation), addressed by the sha256 of its bytes.
+   - Tree: one node object per instance, addressed by a Merkle hash over
+     part_ref, name, quantized transform, material and the sorted child
+     hashes, so export order doesn't change it. The tree object lists the
+     sorted root node hashes; `Commit.tree` is its hash.
+   - Objects are written once, read-only, and never modified. When an
+     address comes from a quantized hash, the first raw values written
+     are kept and noise below the quantum in later commits is dropped.
+   - Layout: `.diffforge/objects/<hash>.json|.brep`,
+     `.diffforge/refs/heads/main`, `.diffforge/HEAD`. Author defaults to
+     git config; the clock is injectable so tests are reproducible.
+
+   Tests: committing the same file twice yields the same **tree** hash
+   but different commit IDs; reverting to an earlier state reuses the old
+   tree hash under a new commit ID; four identical bolts give one
+   PartRecord and four nodes; committing the inch re-export after the mm
+   one adds zero PartRecords (the "zero changes" diff test moves to step
+   5, where diffs exist); reordered children keep the tree hash; stored
+   BREP reloads with the same volume; committing never modifies an
+   existing object.
 5. **Matcher + classification (week 2).** Similarity scoring over
    descriptors (name and position as hints, never truth), Hungarian
    assignment on a cost matrix padded with dummy rows/columns at a
@@ -209,9 +239,14 @@ Commit
   parents       [commit_id]        (1 normally, 2 for merges)
   message, author, timestamp
 
+Tree
+  roots         sorted root node hashes; Commit.tree = hash of this
+
 AssemblyNode   (one per instance; part of the tree hash)
-  instance_id   stable within the commit only
-  part_ref      fingerprint_id -> PartRecord (content-addressed)
+  instance_id   stable within the commit only (assigned depth-first on
+                read; stored nodes refer to children by node hash)
+  part_ref      fingerprint_id -> PartRecord (content-addressed);
+                null for subassemblies
   name          as exported
   transform     4x4 relative to parent, raw floats in mm (quantized only
                 when hashing); world transform derived on load (D4)
@@ -228,7 +263,8 @@ PartRecord     (immutable; stored once per unique fingerprint)
                 face_count,
                 edge_count, cylinder_radii
   material      optional: name, and whether the file gives a density
-  source_ref    pointer to stored geometry (STEP sub-shape / mesh)
+                (part of the key: same shape, other material = other part)
+  source_ref    sha256 of the part's stored BREP geometry
 
 ChangeRecord   (diff output; not stored in commits)
   kind          added | removed | moved | geometry_changed | renamed |

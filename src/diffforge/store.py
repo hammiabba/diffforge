@@ -1,0 +1,248 @@
+"""Content-addressed repository for assembly commits.
+
+Layout under <path>/.diffforge/:
+    objects/<hash>.json   commits, trees, nodes, part records
+    objects/<hash>.brep   part geometry (BRepTools ASCII)
+    refs/heads/main       id of the latest commit on main
+    HEAD                  "ref: refs/heads/main"
+
+Objects are written once and never modified: a write to an address that
+already exists is skipped, and object files are made read-only. For an
+object addressed by a quantized hash (part records, nodes), the first
+version written is the one kept, so float noise below the quantum in a
+later commit is dropped by design.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import tempfile
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+
+from OCP.BRep import BRep_Builder
+from OCP.BRepTools import BRepTools
+from OCP.TopoDS import TopoDS_Shape
+from OCP.TopTools import TopTools_FormatVersion
+
+from diffforge import model
+from diffforge.descriptors import Descriptors, describe, mismatches
+from diffforge.ingest import Assembly, Instance, load_assembly
+from diffforge.model import AssemblyNode, Commit, PartRecord, Tree
+
+DIR = ".diffforge"
+MAIN = "refs/heads/main"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Repo:
+    def __init__(
+        self,
+        path: str | Path,
+        author: str | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ):
+        """Open an existing repository.
+
+        author defaults to "name <email>" from git config. clock returns the
+        commit time; tests pass a fixed clock so commit ids are reproducible.
+        """
+        self.root = Path(path) / DIR
+        if not (self.root / "HEAD").is_file():
+            raise FileNotFoundError(f"not a diffforge repository: {path}")
+        self.objects = self.root / "objects"
+        self._author = author
+        self._clock = clock
+
+    @classmethod
+    def init(cls, path: str | Path, **kwargs) -> Repo:
+        root = Path(path) / DIR
+        if root.exists():
+            raise FileExistsError(f"repository already exists: {root}")
+        (root / "objects").mkdir(parents=True)
+        (root / "refs" / "heads").mkdir(parents=True)
+        (root / "HEAD").write_text(f"ref: {MAIN}\n")
+        return cls(path, **kwargs)
+
+    # --- commit ------------------------------------------------------------
+
+    def commit(self, step_path: str | Path, message: str) -> Commit:
+        return self.commit_assembly(load_assembly(step_path), message)
+
+    def commit_assembly(self, assembly: Assembly, message: str) -> Commit:
+        # Identical instances share one definition; describe it once.
+        parts_by_definition: dict[tuple, str] = {}
+        root_hashes = [self._write_node(assembly, i, parts_by_definition) for i in assembly.roots]
+        tree = model.tree_hash(root_hashes)
+        self._write_json(tree, model.tree_to_json(root_hashes))
+
+        head = self.head()
+        data = model.commit_to_json(
+            tree=tree,
+            parents=[head] if head else [],
+            author=self._author or _git_author(self.root.parent),
+            timestamp=self._clock().astimezone(timezone.utc).isoformat(),
+            message=message,
+        )
+        commit_id = model.sha256(model.canonical_json(data))
+        self._write_json(commit_id, data)
+        self._set_ref(MAIN, commit_id)
+        return model.commit_from_json(commit_id, data)
+
+    def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict[tuple, str]) -> str:
+        instance = assembly.instances[instance_id]
+        children = [self._write_node(assembly, c, parts_by_definition) for c in instance.children]
+        part_ref = None
+        if instance.is_leaf:
+            # Material can sit on the instance rather than the definition.
+            key = (instance.definition, instance.material, instance.has_density)
+            if key not in parts_by_definition:
+                parts_by_definition[key] = self._store_part(instance)
+            part_ref = parts_by_definition[key]
+
+        transform = instance.transform.tolist()
+        address = model.node_hash(part_ref, instance.name, transform, instance.material, children)
+        self._write_json(address, model.node_to_json(part_ref, instance.name, transform, instance.material, children))
+        return address
+
+    def _store_part(self, instance: Instance) -> str:
+        """Return the fingerprint_id of an existing matching PartRecord, or write a new one."""
+        descriptors = describe(instance)
+        key = model.fingerprint(descriptors)
+        if self._path(key, "json").exists():
+            return key
+        existing = self._find_matching_part(descriptors)
+        if existing is not None:
+            return existing
+
+        source_ref = self._write_brep(instance.shape)
+        record = PartRecord(key, descriptors, source_ref)
+        self._write_json(key, model.part_to_json(record))
+        return key
+
+    def _find_matching_part(self, d: Descriptors) -> str | None:
+        # Hash keys miss when a value sits on a bucket edge, so fall back to
+        # tolerance comparison before deciding the part is new.
+        for record in self.parts():
+            other = record.descriptors
+            if (other.material, other.has_density) != (d.material, d.has_density):
+                continue
+            if not mismatches(other, d):
+                return record.fingerprint_id
+        return None
+
+    # --- read --------------------------------------------------------------
+
+    def head(self) -> str | None:
+        ref = self.root / MAIN
+        return ref.read_text().strip() if ref.exists() else None
+
+    def read_commit(self, commit_id: str) -> Commit:
+        data = self._read_json(commit_id)
+        if data["type"] != "commit":
+            raise ValueError(f"{commit_id} is a {data['type']}, not a commit")
+        return model.commit_from_json(commit_id, data)
+
+    def log(self) -> list[Commit]:
+        """Commits on main, newest first, following first parents."""
+        out = []
+        commit_id = self.head()
+        while commit_id:
+            commit = self.read_commit(commit_id)
+            out.append(commit)
+            commit_id = commit.parents[0] if commit.parents else None
+        return out
+
+    def read_tree(self, tree: str) -> Tree:
+        nodes: list[AssemblyNode] = []
+
+        def load(address: str, parent: int | None) -> int:
+            data = self._read_json(address)
+            instance_id = len(nodes)
+            nodes.append(None)  # reserve the depth-first slot
+            children = tuple(load(child, instance_id) for child in data["children"])
+            nodes[instance_id] = AssemblyNode(
+                instance_id=instance_id,
+                part_ref=data["part_ref"],
+                name=data["name"],
+                transform=tuple(tuple(row) for row in data["transform"]),
+                parent=parent,
+                children=children,
+                material=data["material"],
+            )
+            return instance_id
+
+        roots = tuple(load(address, None) for address in self._read_json(tree)["roots"])
+        return Tree(tree, tuple(nodes), roots)
+
+    def read_part(self, fingerprint_id: str) -> PartRecord:
+        return model.part_from_json(self._read_json(fingerprint_id))
+
+    def parts(self) -> list[PartRecord]:
+        records = []
+        for path in sorted(self.objects.glob("*.json")):
+            data = json.loads(path.read_bytes())
+            if data["type"] == "part":
+                records.append(model.part_from_json(data))
+        return records
+
+    def read_shape(self, source_ref: str) -> TopoDS_Shape:
+        shape = TopoDS_Shape()
+        BRepTools.Read_s(shape, io.BytesIO(self._path(source_ref, "brep").read_bytes()), BRep_Builder())
+        return shape
+
+    # --- objects -----------------------------------------------------------
+
+    def _path(self, address: str, kind: str) -> Path:
+        return self.objects / f"{address}.{kind}"
+
+    def _read_json(self, address: str) -> dict:
+        return json.loads(self._path(address, "json").read_bytes())
+
+    def _write_json(self, address: str, data: dict) -> None:
+        self._write_object(self._path(address, "json"), model.canonical_json(data))
+
+    def _write_brep(self, shape: TopoDS_Shape) -> str:
+        # Fixed format version and no triangulation, so the bytes depend only
+        # on the geometry.
+        buffer = io.BytesIO()
+        BRepTools.Write_s(shape, buffer, False, False, TopTools_FormatVersion.TopTools_FormatVersion_VERSION_3)
+        data = buffer.getvalue()
+        address = model.sha256(data)
+        self._write_object(self._path(address, "brep"), data)
+        return address
+
+    def _write_object(self, path: Path, data: bytes) -> None:
+        if path.exists():
+            return
+        # Write to a temp file and rename, so a crash never leaves a partial
+        # object under a valid address.
+        fd, tmp = tempfile.mkstemp(dir=self.objects)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o444)
+        os.replace(tmp, path)
+
+    def _set_ref(self, ref: str, commit_id: str) -> None:
+        path = self.root / ref
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(commit_id + "\n")
+        os.replace(tmp, path)
+
+
+def _git_author(cwd: Path) -> str:
+    def get(key: str) -> str:
+        result = subprocess.run(["git", "config", key], cwd=cwd, capture_output=True, text=True)
+        return result.stdout.strip()
+
+    name, email = get("user.name"), get("user.email")
+    if not name or not email:
+        raise ValueError("set git config user.name and user.email, or pass author= to Repo")
+    return f"{name} <{email}>"
