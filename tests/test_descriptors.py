@@ -7,7 +7,7 @@ import cadquery as cq
 import numpy as np
 import pytest
 from fixtures.make_drive_plate import INCH_FILE, MM_FILE
-from fixtures.make_parts import FILES
+from fixtures.make_parts import FILES, OFFSET, ROTATION_AXIS, ROTATION_DEG
 from OCP.BRep import BRep_Tool
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
@@ -21,10 +21,11 @@ from diffforge.descriptors import (
     _third_moments,
     describe,
     describe_shape,
+    describe_with_frame,
     mismatches,
     principal_frame,
 )
-from diffforge.ingest import load_assembly
+from diffforge.ingest import _trsf_to_matrix, load_assembly
 
 FUSION_PART = Path(__file__).parent / "fixtures" / "test-part-fusion.step"
 
@@ -160,3 +161,34 @@ def test_non_solid_is_rejected():
     face = cq.Workplane().rect(10, 10).extrude(1).faces(">Z").val().wrapped
     with pytest.raises(ValueError):
         describe_shape(face)
+
+
+def test_axis_sign_flags(parts):
+    assert parts["l_bracket"].axis_sign_ambiguous == (False, False, False)
+    assert parts["fusion"].axis_sign_ambiguous == (True, True, True)
+    assert parts["weak_chiral_block"].axis_sign_ambiguous == (True, True, True)
+
+
+def test_canonical_frame_is_rigid_and_sits_at_the_centroid():
+    shape = load_assembly(FILES["l_bracket"]).instances[0].shape
+    _, frame = describe_with_frame(shape)
+    rotation = frame[:3, :3]
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+    assert np.linalg.det(rotation) == pytest.approx(1.0)
+    np.testing.assert_allclose(frame[:3, 3], principal_frame(shape).centroid)
+
+
+def test_canonical_frame_follows_the_part_when_it_is_moved():
+    # The rotated fixture is the bracket rotated about ROTATION_AXIS, then
+    # translated by OFFSET: its frame must be that motion applied to the
+    # original frame.
+    _, original = describe_with_frame(load_assembly(FILES["l_bracket"]).instances[0].shape)
+    _, moved = describe_with_frame(load_assembly(FILES["l_bracket_rot45"]).instances[0].shape)
+    location = cq.Location(OFFSET) * cq.Location((0, 0, 0), ROTATION_AXIS, ROTATION_DEG)
+    motion = _trsf_to_matrix(location.wrapped.Transformation())
+    np.testing.assert_allclose(moved, motion @ original, atol=1e-6)
+
+
+def test_mirrored_part_gets_a_proper_frame():
+    _, frame = describe_with_frame(load_assembly(FILES["l_bracket_mirror"]).instances[0].shape)
+    assert np.linalg.det(frame[:3, :3]) == pytest.approx(1.0)

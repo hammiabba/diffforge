@@ -80,6 +80,10 @@ class Descriptors:
     face_count: int  # weak signal: kernels split faces differently
     edge_count: int  # weak signal
     cylinder_radii: tuple[float, ...]  # mm, one per cylindrical face, ascending
+    # Per principal axis: its sign is not strongly fixed (skew below
+    # SKEW_STRONG), so another export may flip it. Not compared by
+    # mismatches(); used to compare orientations.
+    axis_sign_ambiguous: tuple[bool, bool, bool] = (False, False, False)
 
 
 # Descriptors are geometry only. Material lives on the assembly node, like
@@ -99,6 +103,29 @@ GEOMETRY_FIELDS = [
 
 def describe(instance: Instance) -> Descriptors:
     return describe_shape(instance.shape)
+
+
+def describe_with_frame(shape: TopoDS_Shape) -> tuple[Descriptors, np.ndarray]:
+    """Descriptors, and the 4x4 canonical frame of the part in its own coordinates."""
+    frame = principal_frame(shape)
+    return _describe(shape, frame), canonical_frame(frame)
+
+
+def canonical_frame(frame: Frame) -> np.ndarray:
+    """Rigid 4x4 placing the principal frame in the part's own coordinates.
+
+    Columns are the oriented principal axes, the translation is the
+    centroid. If the oriented axes are left-handed (a mirrored part), the
+    third axis is flipped so the frame is a proper rotation; the same part
+    always gets the same flip, so frames of one part stay comparable.
+    """
+    rotation = frame.axes.copy()
+    if np.linalg.det(rotation) < 0:
+        rotation[:, 2] *= -1
+    out = np.eye(4)
+    out[:3, :3] = rotation
+    out[:3, 3] = frame.centroid
+    return out
 
 
 class Frame(NamedTuple):
@@ -134,7 +161,11 @@ def principal_frame(shape: TopoDS_Shape) -> Frame:
 
 
 def describe_shape(shape: TopoDS_Shape) -> Descriptors:
-    volume, centroid, eigenvalues, axes, skew = principal_frame(shape)
+    return _describe(shape, principal_frame(shape))
+
+
+def _describe(shape: TopoDS_Shape, frame: Frame) -> Descriptors:
+    volume, centroid, eigenvalues, axes, skew = frame
     surface = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, surface)
 
@@ -163,6 +194,7 @@ def describe_shape(shape: TopoDS_Shape) -> Descriptors:
         face_count=_count(shape, TopAbs_FACE),
         edge_count=_count(shape, TopAbs_EDGE),
         cylinder_radii=_cylinder_radii(shape),
+        axis_sign_ambiguous=tuple(bool(v) for v in ~strong),
     )
 
 

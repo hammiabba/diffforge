@@ -319,7 +319,8 @@ PartRecord     (immutable; geometry only; stored once per unique
                 the OBB centre, principal-axis frame),
                 inertia_eigenvalues, handedness (+1, -1 or unknown),
                 axes_ambiguous, handedness_weak, inertia_degenerate,
-                face_count,
+                axis_sign_ambiguous (per axis: skew below the strong
+                band, so another export may flip it), face_count,
                 edge_count, cylinder_radii
   source_ref    sha256 of the part's stored BREP geometry
 
