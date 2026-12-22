@@ -165,7 +165,8 @@ step ends with something runnable and a test.
    - If two eigenvalues are nearly equal (cylinder, cube) or a third
      moment is nearly zero (part symmetric along that axis), the frame
      can't be fixed: `axes_ambiguous` is set and handedness is unknown,
-     never guessed. A separate `inertia_degenerate` flag marks the
+     never guessed. A skew that is set but small puts handedness in a
+     dead band (`handedness_weak`, unknown; see D3). A separate `inertia_degenerate` flag marks the
      eigenvalue tie, where OBB dims and centroid offset depend on an
      arbitrary axis choice. Unknown handedness is never reported as a
      change.
@@ -223,7 +224,8 @@ PartRecord     (immutable; stored once per unique fingerprint)
   descriptors   volume, surface_area, obb_dims, centroid (offset from
                 the OBB centre, principal-axis frame),
                 inertia_eigenvalues, handedness (+1, -1 or unknown),
-                axes_ambiguous, inertia_degenerate, face_count,
+                axes_ambiguous, handedness_weak, inertia_degenerate,
+                face_count,
                 edge_count, cylinder_radii
   material      optional: name, and whether the file gives a density
   source_ref    pointer to stored geometry (STEP sub-shape / mesh)
@@ -273,6 +275,17 @@ tagged with the phase where it gets built.
   positive, then handedness = sign of the frame's determinant. A part
   with a mirror symmetry (like the Fusion test block) is its own mirror
   image; its frame can't be fixed and its handedness is unknown.
+  - The sign test uses a dimensionless skew per axis: third moment /
+    (V * sigma³), both sides in mm⁶, so the same bands hold at any part
+    size. Below 1e-3 the axis sign is noise (`axes_ambiguous`). From 1e-3
+    to 1e-2 the sign is probably right but another export could flip it,
+    so handedness is unknown (`handedness_weak`). At 1e-2 or more on all
+    three axes, handedness is +1 or -1. Both bounds are placeholders
+    until calibration (D5).
+  - The mesh for the third moments uses fixed settings: linear
+    deflection 1e-3 of the part's RMS radius about its centroid (the
+    same for every placement of the part), angular deflection 0.1 rad,
+    single-threaded.
 - **D4. Subassemblies (schema now; diff roll-up Phase 2; merge Phase 3).**
   - Transforms are stored relative to the parent. If a whole subassembly
     moves, the diff reports one "subassembly moved 5mm" record, not one

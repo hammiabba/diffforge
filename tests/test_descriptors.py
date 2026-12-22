@@ -14,7 +14,16 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS
 
-from diffforge.descriptors import Descriptors, _third_moments, describe, describe_shape, mismatches
+from diffforge.descriptors import (
+    SKEW_AMBIGUOUS,
+    SKEW_STRONG,
+    Descriptors,
+    _third_moments,
+    describe,
+    describe_shape,
+    mismatches,
+    principal_frame,
+)
 from diffforge.ingest import load_assembly
 
 FUSION_PART = Path(__file__).parent / "fixtures" / "test-part-fusion.step"
@@ -92,6 +101,29 @@ def test_symmetric_part_has_unknown_handedness(parts):
     assert d.handedness is None
 
 
+def test_weakly_chiral_part_has_unknown_handedness(parts):
+    # The block's small corner bump puts every skew inside the dead band:
+    # signs are set, but too close to noise to call a mirror swap on.
+    skew = principal_frame(load_assembly(FILES["weak_chiral_block"]).instances[0].shape).skew
+    assert np.all((skew >= SKEW_AMBIGUOUS) & (skew < SKEW_STRONG))
+    d = parts["weak_chiral_block"]
+    assert not d.axes_ambiguous
+    assert d.handedness_weak
+    assert d.handedness is None
+
+
+def test_strongly_chiral_part_has_known_handedness(parts):
+    d = parts["l_bracket"]
+    assert not d.axes_ambiguous and not d.handedness_weak
+    assert d.handedness in (1, -1)
+
+
+def test_skew_is_dimensionless():
+    bracket = load_assembly(FILES["l_bracket"]).instances[0].shape
+    scaled = cq.Shape.cast(bracket).scale(10).wrapped
+    np.testing.assert_allclose(principal_frame(scaled).skew, principal_frame(bracket).skew, rtol=1e-6)
+
+
 def test_unknown_handedness_is_not_a_mismatch(parts):
     known = parts["l_bracket"]
     unknown = Descriptors(**{**known.__dict__, "handedness": None, "axes_ambiguous": True})
@@ -117,7 +149,7 @@ def test_third_moment_of_a_cone():
     cone = cq.Solid.makeCone(radius, 0, height).mirror("XY").translate((0, 0, height)).wrapped
     volume = math.pi * radius**2 * height / 3
     centroid = np.array([0, 0, 3 * height / 4])
-    moments = _third_moments(cone, centroid, np.eye(3))
+    moments = _third_moments(cone, centroid, np.eye(3), deflection=0.03)
     assert moments[2] == pytest.approx(-volume * height**3 / 160, rel=5e-3)
     assert moments[:2] == pytest.approx([0, 0], abs=1e-6 * volume * height**3)
 

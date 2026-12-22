@@ -14,11 +14,22 @@ Principal-axis frame convention:
   plane are arbitrary, and if a third moment is nearly zero (part symmetric
   along that axis) its sign is arbitrary. Either way `axes_ambiguous` is
   set and `handedness` is None. It is never guessed.
+
+Skew dead band. The skew along an axis is its third moment divided by
+V * sigma**3, where sigma**2 is the second moment along it divided by V.
+Both are in mm**6, so the skew is dimensionless and the bands below hold
+for a part of any size:
+- |skew| < SKEW_AMBIGUOUS: the axis sign is noise; `axes_ambiguous`.
+- SKEW_AMBIGUOUS <= |skew| < SKEW_STRONG: the sign is probably right but
+  close enough to noise that another export could flip it, so
+  `handedness_weak` is set and `handedness` is None.
+- |skew| >= SKEW_STRONG on every axis: `handedness` is +1 or -1.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
@@ -41,11 +52,16 @@ from diffforge.ingest import Instance
 
 # Placeholders until tolerance calibration in Phase 2 (D5).
 EIGEN_GAP_TOL = 1e-3  # eigenvalue gap, relative to the largest eigenvalue
-SKEW_TOL = 1e-3  # |third moment| / (V * sigma**3), dimensionless
+SKEW_AMBIGUOUS = 1e-3  # |skew| below this: axis sign undetermined
+SKEW_STRONG = 1e-2  # |skew| at or above this on all axes: handedness known
 REL_TOL = 1e-6  # descriptor comparison, relative
 ABS_TOL = 1e-6  # descriptor comparison, absolute floor for values near zero
 
-# Mesh fineness for the third moments, relative to the part's size.
+# Mesh for the third moments. The linear deflection is this fraction of
+# the part's RMS radius about its centroid, which is the same for every
+# placement and drawing axis of the part, so a rotated or re-exported copy
+# is meshed to the same relative accuracy. A fixed deflection in mm would
+# mesh a washer far more coarsely than a housing.
 MESH_DEFLECTION = 1e-3
 MESH_ANGLE = 0.1  # radians
 
@@ -57,8 +73,9 @@ class Descriptors:
     obb_dims: tuple[float, float, float]  # mm, extents along principal axes 1, 2, 3
     centroid: tuple[float, float, float]  # mm, centroid relative to the OBB centre, principal frame
     inertia_eigenvalues: tuple[float, float, float]  # mm^5 (unit density), ascending
-    handedness: int | None  # +1 or -1; None when axes_ambiguous
+    handedness: int | None  # +1 or -1; None when axes_ambiguous or handedness_weak
     axes_ambiguous: bool
+    handedness_weak: bool  # every axis sign is set, but at least one only weakly
     inertia_degenerate: bool  # eigenvalue tie: obb_dims and centroid depend on an arbitrary axis choice
     face_count: int  # weak signal: kernels split faces differently
     edge_count: int  # weak signal
@@ -85,7 +102,15 @@ def describe(instance: Instance) -> Descriptors:
     return describe_shape(instance.shape, instance.material, instance.has_density)
 
 
-def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density: bool = False) -> Descriptors:
+class Frame(NamedTuple):
+    volume: float
+    centroid: np.ndarray  # part coordinates
+    eigenvalues: np.ndarray  # ascending
+    axes: np.ndarray  # columns, oriented so each skew is >= 0
+    skew: np.ndarray  # dimensionless, >= 0 after orienting
+
+
+def principal_frame(shape: TopoDS_Shape) -> Frame:
     props = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, props)
     volume = props.Mass()
@@ -95,28 +120,36 @@ def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density
     centroid = np.array([c.X(), c.Y(), c.Z()])
     m = props.MatrixOfInertia()  # about the centroid
     inertia = np.array([[m.Value(i, j) for j in (1, 2, 3)] for i in (1, 2, 3)])
+    eigenvalues, axes = np.linalg.eigh(inertia)  # ascending, axes as columns
 
+    # Second moment along axis k from the principal moments, exactly:
+    # integral of u_k**2 dV = trace(I) / 2 - lambda_k. Their sum is the
+    # squared RMS radius times V.
+    second = eigenvalues.sum() / 2 - eigenvalues
+    rms_radius = np.sqrt(second.sum() / volume)
+    sigma = np.sqrt(second / volume)
+    third = _third_moments(shape, centroid, axes, MESH_DEFLECTION * rms_radius)
+    skew = third / (volume * sigma**3)
+    axes = axes * np.where(skew < 0, -1.0, 1.0)
+    return Frame(volume, centroid, eigenvalues, axes, np.abs(skew))
+
+
+def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density: bool = False) -> Descriptors:
+    volume, centroid, eigenvalues, axes, skew = principal_frame(shape)
     surface = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, surface)
 
-    eigenvalues, axes = np.linalg.eigh(inertia)  # ascending, axes as columns
     inertia_degenerate = bool(np.any(np.diff(eigenvalues) < EIGEN_GAP_TOL * eigenvalues[-1]))
-
-    # Second moment along axis k from the principal moments, exactly:
-    # integral of u_k**2 dV = trace(I) / 2 - lambda_k.
-    second = eigenvalues.sum() / 2 - eigenvalues
-    sigma = np.sqrt(second / volume)
-    skew = _third_moments(shape, centroid, axes) / (volume * sigma**3)
-    sign_fixed = np.abs(skew) > SKEW_TOL
-    axes = axes * np.where(skew < 0, -1.0, 1.0)
-
-    axes_ambiguous = inertia_degenerate or not bool(sign_fixed.all())
-    handedness = None if axes_ambiguous else int(round(np.linalg.det(axes)))
+    axes_ambiguous = inertia_degenerate or bool(np.any(skew < SKEW_AMBIGUOUS))
+    strong = skew >= SKEW_STRONG
+    handedness_weak = not axes_ambiguous and not bool(strong.all())
+    known = not axes_ambiguous and not handedness_weak
+    handedness = int(round(np.linalg.det(axes))) if known else None
 
     obb_dims, offset = _oriented_box(shape, centroid, axes)
-    # Along an axis whose sign is arbitrary, only the size of the offset is
-    # meaningful.
-    offset = np.where(sign_fixed, offset, np.abs(offset))
+    # Along an axis whose sign is not strongly fixed, another export could
+    # flip it, so only the size of the offset is kept.
+    offset = np.where(strong, offset, np.abs(offset))
 
     return Descriptors(
         volume=float(volume),
@@ -126,6 +159,7 @@ def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density
         inertia_eigenvalues=tuple(float(v) for v in eigenvalues),
         handedness=handedness,
         axes_ambiguous=axes_ambiguous,
+        handedness_weak=handedness_weak,
         inertia_degenerate=inertia_degenerate,
         face_count=_count(shape, TopAbs_FACE),
         edge_count=_count(shape, TopAbs_EDGE),
@@ -153,7 +187,7 @@ def mismatches(a: Descriptors, b: Descriptors, rel_tol: float = REL_TOL, abs_tol
     return out
 
 
-def _third_moments(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray) -> np.ndarray:
+def _third_moments(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray, deflection: float) -> np.ndarray:
     """Integral of u**3 dV along each axis, from a triangulation of the boundary.
 
     GProp only goes up to second-order moments. Each boundary triangle and
@@ -164,8 +198,8 @@ def _third_moments(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray) 
     the sum exact for the mesh.
     """
     meshed = BRepBuilderAPI_Copy(shape, True, False).Shape()  # leave the caller's shape unmeshed
-    size = _diagonal(shape)
-    BRepMesh_IncrementalMesh(meshed, MESH_DEFLECTION * size, False, MESH_ANGLE, True)
+    # Absolute deflection, single-threaded: the same input always gives the same mesh.
+    BRepMesh_IncrementalMesh(meshed, deflection, False, MESH_ANGLE, False)
 
     triangles = []
     faces = TopTools_IndexedMapOfShape()
@@ -227,13 +261,6 @@ def _oriented_box(shape: TopoDS_Shape, centroid: np.ndarray, axes: np.ndarray) -
     if flip:
         offset[2] *= -1
     return hi - lo, offset
-
-
-def _diagonal(shape: TopoDS_Shape) -> float:
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
-    xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
-    return float(np.linalg.norm([xmax - xmin, ymax - ymin, zmax - zmin]))
 
 
 def _count(shape: TopoDS_Shape, kind) -> int:

@@ -25,6 +25,7 @@ FILES = {
     "l_bracket_mirror": HERE / "l_bracket_mirror.step",
     "l_bracket_rot45": HERE / "l_bracket_rot45.step",
     "cylinder": HERE / "cylinder.step",
+    "weak_chiral_block": HERE / "weak_chiral_block.step",
 }
 
 
@@ -49,6 +50,15 @@ def cylinder() -> cq.Shape:
     return cq.Workplane().circle(10).extrude(40).val()
 
 
+def weak_chiral_block() -> cq.Shape:
+    # A 60 x 40 x 20 block is symmetric along every axis. A 4 mm cube near
+    # one top corner breaks all three mirror planes, but only slightly: every
+    # skew lands between 2.5e-3 and 3.9e-3, inside the handedness dead band.
+    block = cq.Workplane().box(60, 40, 20)
+    bump = cq.Workplane().box(4, 4, 4).translate((20, 10, 12))
+    return block.union(bump).val()
+
+
 def rotated(shape: cq.Shape) -> cq.Shape:
     return shape.rotate(cq.Vector(0, 0, 0), cq.Vector(*ROTATION_AXIS), ROTATION_DEG).translate(OFFSET)
 
@@ -61,6 +71,7 @@ def main() -> None:
         "l_bracket_mirror": l_bracket().mirror("YZ"),
         "l_bracket_rot45": rotated(l_bracket()),
         "cylinder": cylinder(),
+        "weak_chiral_block": weak_chiral_block(),
     }
     for name, shape in parts.items():
         cq.exporters.export(shape, str(FILES[name]))
