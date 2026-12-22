@@ -22,6 +22,7 @@ from fixtures.make_parts import FILES
 from diffforge.descriptors import describe
 from diffforge.diff import diff
 from diffforge.ingest import load_assembly
+from diffforge.match import leaves
 from diffforge.store import Repo
 
 
@@ -150,3 +151,18 @@ def test_material_swap_alone_gives_one_material_record(repo):
         "before": {"name": PLATE_MATERIAL, "has_density": True},
         "after": {"name": PLATE_MATERIAL_SWAPPED, "has_density": True},
     }
+
+
+# --- ambiguous --------------------------------------------------------------
+
+
+def test_swapped_near_duplicates_are_listed_with_both_candidates(repo):
+    a = repo.commit(CASES["base"], "base")
+    b = repo.commit(CASES["shims_swapped"], "shims swapped")
+    records = diff(repo, a.id, b.id)
+    assert [r.kind for r in records] == ["ambiguous", "ambiguous"]
+
+    shims_before = sorted(leaf.instance_id for leaf in leaves(repo, a.id) if leaf.name == "shim")
+    shims_after = sorted(leaf.instance_id for leaf in leaves(repo, b.id) if leaf.name == "shim")
+    for record in records:
+        assert record.detail == {"candidates_before": shims_before, "candidates_after": shims_after}

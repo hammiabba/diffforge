@@ -290,6 +290,9 @@ step ends with something runnable and a test.
        purely numeric).
      - material_changed: the material name or whether a density is
        given differs.
+     - ambiguous: one record per matcher-ambiguous pair, listing every
+       candidate on both sides. An untrusted pick gets no attribute
+       records.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern
@@ -369,6 +372,8 @@ ChangeRecord   (diff output; not stored in commits)
                 renamed: {before, after}
                 material_changed: {before, after}, each {name,
                   has_density}
+                ambiguous: {candidates_before, candidates_after}; the
+                  refs are the matcher's untrusted pick
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).

@@ -18,6 +18,7 @@ relative difference, capped at 1. See descriptor_cost() for the details.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 import numpy as np
@@ -84,6 +85,9 @@ class Pair:
     before: int  # instance_id in the first commit
     after: int  # instance_id in the second commit
     cost: float
+    # For an ambiguous pair: the other instances that fit nearly as well.
+    other_after: tuple[int, ...] = ()
+    other_before: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -102,19 +106,27 @@ def match(before: list[Leaf], after: list[Leaf]) -> MatchResult:
     pairs, removed, added = _assign(rest_before, rest_after, size)
     pairs = identical + pairs
     unsure = _ambiguous(pairs, removed, added, before, after, size)
+    ambiguous = [
+        dataclasses.replace(p, other_after=tuple(sorted(unsure[i][0])), other_before=tuple(sorted(unsure[i][1])))
+        for i, p in enumerate(pairs)
+        if i in unsure
+    ]
     by_before = lambda p: p.before  # noqa: E731
     return MatchResult(
         tuple(sorted((p for i, p in enumerate(pairs) if i not in unsure), key=by_before)),
         tuple(sorted(b.instance_id for b in removed)),
         tuple(sorted(a.instance_id for a in added)),
-        tuple(sorted((p for i, p in enumerate(pairs) if i in unsure), key=by_before)),
+        tuple(sorted(ambiguous, key=by_before)),
     )
 
 
 def _ambiguous(
     pairs: list[Pair], removed: list[Leaf], added: list[Leaf], before: list[Leaf], after: list[Leaf], size: float
-) -> set[int]:
-    """Indices of pairs whose pick is within AMBIGUITY_MARGIN of an alternative.
+) -> dict[int, tuple[set[int], set[int]]]:
+    """Pairs whose pick is within AMBIGUITY_MARGIN of an alternative.
+
+    Returns {pair index: (other after-instances, other before-instances)}
+    that could take the pair's place.
 
     Two alternatives are checked for each chosen pair (b, a):
     - swap partners with another pair (b2, a2): b-a2 and b2-a instead;
@@ -135,17 +147,28 @@ def _ambiguous(
             return W_POSITION * min(1.0, _distance(x, y) / size)
         return pair_cost(x, y, size)
 
-    unsure = set()
+    unsure: dict[int, tuple[set[int], set[int]]] = {}
+
+    def flag(index: int, other_after: int | None = None, other_before: int | None = None) -> None:
+        afters, befores = unsure.setdefault(index, (set(), set()))
+        if other_after is not None:
+            afters.add(other_after)
+        if other_before is not None:
+            befores.add(other_before)
+
     for i, p in enumerate(pairs):
         chosen = cost(p.before, p.after)
         for j in range(i + 1, len(pairs)):
             q = pairs[j]
             if cost(p.before, q.after) + cost(q.before, p.after) - (chosen + cost(q.before, q.after)) <= AMBIGUITY_MARGIN:
-                unsure |= {i, j}
-        if any(cost(p.before, a.instance_id) - chosen <= AMBIGUITY_MARGIN for a in added):
-            unsure.add(i)
-        if any(cost(b.instance_id, p.after) - chosen <= AMBIGUITY_MARGIN for b in removed):
-            unsure.add(i)
+                flag(i, other_after=q.after, other_before=q.before)
+                flag(j, other_after=p.after, other_before=p.before)
+        for a in added:
+            if cost(p.before, a.instance_id) - chosen <= AMBIGUITY_MARGIN:
+                flag(i, other_after=a.instance_id)
+        for b in removed:
+            if cost(b.instance_id, p.after) - chosen <= AMBIGUITY_MARGIN:
+                flag(i, other_before=b.instance_id)
     return unsure
 
 

@@ -35,6 +35,14 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
     records: list[ChangeRecord] = []
     for pair in result.matched:
         records += _pair_records(before[pair.before], after[pair.after])
+    # An ambiguous pick is not trusted, so it gets no attribute records:
+    # only the candidates it was torn between.
+    for pair in result.ambiguous:
+        detail = {
+            "candidates_before": sorted({pair.before, *pair.other_before}),
+            "candidates_after": sorted({pair.after, *pair.other_after}),
+        }
+        records.append(ChangeRecord("ambiguous", pair.before, pair.after, detail))
     records += [ChangeRecord("removed", i, None, {"name": before[i].name}) for i in result.removed]
     records += [ChangeRecord("added", None, i, {"name": after[i].name}) for i in result.added]
     return records
