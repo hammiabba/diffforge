@@ -269,6 +269,20 @@ step ends with something runnable and a test.
    - Part A (built): matched, removed, added and ambiguous pairs, with
      the tests below except the demo pair and the classification
      records, which are part B.
+   - Part B, `diff(repo, commit_a, commit_b)`: one ChangeRecord per
+     changed attribute of each matched pair, plus added and removed.
+     Tolerances are placeholders until calibration (D5). No subassembly
+     roll-up yet (D4 roll-up is Phase 2).
+     - moved: translation above MOVE_TOL_MM = 1e-3 or rotation above
+       ROTATION_TOL_DEG = 1e-2. If the shape is unchanged, the
+       canonical world poses are compared, ignoring rotations the
+       part's symmetry hides. If the shape changed, the centroid and
+       principal axes move with the geometry (a bigger off-centre hole
+       shifts the centroid; a taller block can reorder its axes), so
+       the placements of the definition frame are compared instead.
+       Limitation: that assumes an edited part keeps its definition
+       frame, true within one CAD tool but not guaranteed across
+       exporters.
 
    Tests: ground-truth demo pair (hole Ø6→Ø8, bolt moved 5mm, washer removed, nut
    added, all parts renamed) → exactly those five changes; bolt pattern
@@ -339,6 +353,9 @@ ChangeRecord   (diff output; not stored in commits)
   after_ref     instance_id in commit B | null
   detail        per kind:
                 added / removed: {name}
+                moved: {distance_mm, direction (unit vector, null when
+                  the distance is below tolerance), rotation_deg (null
+                  when orientation is undefined)}
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).

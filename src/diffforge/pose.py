@@ -49,6 +49,16 @@ def rotation_deg(pose_a, pose_b, d: Descriptors) -> float | None:
     return best
 
 
+def placement_rotation_deg(placement_a, placement_b) -> float:
+    """Rotation between two placements of a definition frame, in degrees.
+
+    No symmetry is discounted: the definition frame is a fixed frame of
+    the exported object, not derived from its shape.
+    """
+    ra, rb = np.asarray(placement_a)[:3, :3], np.asarray(placement_b)[:3, :3]
+    return _angle(ra.T @ rb)
+
+
 def _angle(rotation: np.ndarray) -> float:
     """Rotation angle of a 3x3 rotation matrix, in degrees.
 

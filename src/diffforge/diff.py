@@ -8,9 +8,23 @@ roll-up is Phase 2), so a moved subassembly gives one record per part.
 
 from __future__ import annotations
 
+import dataclasses
+
+import numpy as np
+
+from diffforge.descriptors import mismatches
 from diffforge.match import Leaf, leaves, match
 from diffforge.model import ChangeRecord
+from diffforge.pose import placement_rotation_deg, rotation_deg
 from diffforge.store import Repo
+
+# Placeholders until Phase 2 calibration (D5).
+MOVE_TOL_MM = 1e-3
+ROTATION_TOL_DEG = 1e-2
+
+# Face and edge counts are a weak signal: kernels split faces differently,
+# so they never decide "changed" on their own.
+WEAK_FIELDS = {"face_count", "edge_count"}
 
 
 def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
@@ -28,4 +42,39 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
 
 def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
     """Records for the attributes that differ between two matched instances."""
-    return []
+    records = []
+    reshaped = bool(_geometry_differences(a, b))
+    distance, direction, rotation = _motion(a, b, reshaped)
+    if distance > MOVE_TOL_MM or (rotation is not None and rotation > ROTATION_TOL_DEG):
+        detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation}
+        records.append(ChangeRecord("moved", a.instance_id, b.instance_id, detail))
+    return records
+
+
+def _geometry_differences(a: Leaf, b: Leaf) -> list[str]:
+    return [name for name in mismatches(a.descriptors, b.descriptors) if name not in WEAK_FIELDS]
+
+
+def _motion(a: Leaf, b: Leaf, reshaped: bool) -> tuple[float, tuple | None, float | None]:
+    """Translation distance, unit direction and rotation between two instances.
+
+    Unchanged shape: compare canonical world poses, so a re-export drawn
+    along other axes, or a cylinder spun about its own axis, is not a move.
+    Changed shape: the centroid and principal axes move with the geometry
+    (a bigger hole shifts the centroid, a taller block can reorder its
+    axes), so compare the placements of the definition frame instead. That
+    assumes an edited part keeps its definition frame, as it does within
+    one CAD tool.
+    """
+    if reshaped:
+        pa, pb = np.array(a.placement), np.array(b.placement)
+        rotation = placement_rotation_deg(pa, pb)
+    else:
+        pa, pb = np.array(a.pose), np.array(b.pose)
+        # An axis counts as ambiguous if either side's descriptors say so.
+        flags = tuple(x or y for x, y in zip(a.descriptors.axis_sign_ambiguous, b.descriptors.axis_sign_ambiguous))
+        rotation = rotation_deg(pa, pb, dataclasses.replace(a.descriptors, axis_sign_ambiguous=flags))
+    delta = pb[:3, 3] - pa[:3, 3]
+    distance = float(np.linalg.norm(delta))
+    direction = tuple(float(v) for v in delta / distance) if distance > MOVE_TOL_MM else None
+    return distance, direction, rotation
