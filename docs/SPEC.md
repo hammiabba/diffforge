@@ -202,6 +202,13 @@ step ends with something runnable and a test.
    - Objects are written once, read-only, and never modified. When an
      address comes from a quantized hash, the first raw values written
      are kept and noise below the quantum in later commits is dropped.
+   - Tolerance reuse means the first-written PartRecord wins: a part
+     that matches an existing record within tolerance takes that
+     record's fingerprint_id, not its own key. So the same file can get
+     a different tree hash in two repositories with different history.
+     Tree hashes are an exact-match fast path within one repository,
+     never evidence that two exports are the same; that question is the
+     matcher's (step 5).
    - Layout: `.diffforge/objects/<hash>.json|.brep`,
      `.diffforge/refs/heads/main`, `.diffforge/HEAD`. Author defaults to
      git config; the clock is injectable so tests are reproducible.
