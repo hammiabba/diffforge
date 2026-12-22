@@ -141,10 +141,14 @@ step ends with something runnable and a test.
    posting stresses unit testing, so make it visible).
 2. **Ingestion (days 1–3).** `load_assembly(path)` via
    STEPCAFControl_Reader + XCAF → tree of instances (name, transform,
-   shape), all lengths normalized to mm at read time (D2). Tests: the Dec 21
-   go/no-go assembly and the Fusion test part both load with correct names
-   and transforms; the same part exported in inches loads with identical
-   descriptors to the mm export.
+   shape), all lengths normalized to mm at read time (D2). Tests: a
+   CadQuery-generated assembly like the Dec 21 go/no-go one (named parts,
+   four identical bolts, one subassembly) loads with correct names and
+   transforms, and identical parts share one definition; its inch export
+   loads with the same geometry and transforms as the mm export (the
+   descriptor-level check follows in step 3); the Fusion test part loads as
+   one instance with correct geometry. The Fusion part's name is not
+   asserted: Fusion exports an unsaved design as "(Unsaved)".
 3. **Descriptors (days 3–5).** Per part, in the principal-axis frame:
    volume, area, OBB dims, centroid, inertia eigenvalues, handedness sign
    (D3), face/edge counts (weak signal), cylindrical radii (cheap to
