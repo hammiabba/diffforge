@@ -13,7 +13,7 @@ import dataclasses
 import numpy as np
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, mismatches, unique_radii
-from diffforge.match import Leaf, leaves, match
+from diffforge.match import Leaf, leaves, match, meaningful_name
 from diffforge.model import ChangeRecord
 from diffforge.pose import placement_rotation_deg, rotation_deg
 from diffforge.store import Repo
@@ -50,6 +50,9 @@ def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
         records.append(ChangeRecord("moved", a.instance_id, b.instance_id, detail))
     if differences:
         records.append(ChangeRecord("geometry_changed", a.instance_id, b.instance_id, _geometry_detail(a, b, differences)))
+    # Empty names and OCC's numeric fallbacks ('8') are not real names.
+    if meaningful_name(a.name) and meaningful_name(b.name) and a.name != b.name:
+        records.append(ChangeRecord("renamed", a.instance_id, b.instance_id, {"before": a.name, "after": b.name}))
     return records
 
 

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 from fixtures.make_drive_plate import INCH_FILE, MM_FILE
-from fixtures.make_diff_cases import BLOCK_MOVE, BLOCK_RESHAPED, BLOCK_SIZE, BRACKET_TURN_DEG
+from fixtures.make_diff_cases import BLOCK_MOVE, BLOCK_RESHAPED, BLOCK_SIZE, BOLT_NAME_SWAP, BRACKET_TURN_DEG
 from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_parts import FILES
@@ -110,3 +110,23 @@ def test_face_and_edge_counts_alone_never_change_geometry():
     a = Leaf(0, "x", "p", d, pose, pose)
     b = Leaf(1, "x", "q", dataclasses.replace(d, face_count=d.face_count + 2, edge_count=d.edge_count + 4), pose, pose)
     assert _geometry_differences(a, b) == []
+
+
+# --- renamed ----------------------------------------------------------------
+
+
+def test_identical_bolts_with_swapped_names_are_only_renamed(repo):
+    records = _diff(repo, DIFF["base"], DIFF["bolt_names_swapped"])
+    assert {r.kind for r in records} == {"renamed"}
+    renames = {r.detail["before"]: r.detail["after"] for r in records}
+    assert renames == BOLT_NAME_SWAP
+
+
+def test_numeric_or_empty_names_are_never_a_rename():
+    from diffforge.diff import _pair_records
+    from diffforge.match import Leaf
+
+    d = describe(load_assembly(FILES["l_bracket"]).instances[0])
+    pose = tuple(map(tuple, np.eye(4)))
+    for before, after in (("8", "16"), ("", "bracket"), ("bracket", "")):
+        assert _pair_records(Leaf(0, before, "p", d, pose, pose), Leaf(1, after, "p", d, pose, pose)) == []

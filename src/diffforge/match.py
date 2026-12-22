@@ -258,7 +258,7 @@ def _distance(a: Leaf, b: Leaf) -> float:
 
 def pair_cost(a: Leaf, b: Leaf, assembly_size: float) -> float:
     distance = _distance(a, b)
-    names_differ = _meaningful(a.name) and _meaningful(b.name) and a.name != b.name
+    names_differ = meaningful_name(a.name) and meaningful_name(b.name) and a.name != b.name
     return (
         W_DESCRIPTOR * descriptor_cost(a.descriptors, b.descriptors)
         + W_POSITION * min(1.0, distance / assembly_size)
@@ -276,7 +276,7 @@ def assembly_size(before: list[Leaf], after: list[Leaf]) -> float:
     return max(spread, largest)
 
 
-def _meaningful(name: str) -> bool:
+def meaningful_name(name: str) -> bool:
     # Empty names, and the STEP entity numbers OCC substitutes for missing
     # names ('8', '16'), say nothing about identity.
     return bool(name.strip()) and not name.strip().isdigit()
