@@ -83,21 +83,25 @@ def test_tree_round_trips_names_structure_and_raw_transforms(repo):
         # Raw, not quantized: exactly the loader's floats.
         assert node.transform == tuple(tuple(row) for row in instance.transform.tolist())
         assert (node.material, node.has_density) == (instance.material, instance.has_density)
-        assert (node.centroid is None) == (not instance.is_leaf)
+        assert (node.frame is None) == (not instance.is_leaf)
         parent = None if node.parent is None else tree.nodes[node.parent].name
         expected_parent = None if instance.parent is None else assembly.instances[instance.parent].name
         assert parent == expected_parent
         assert (node.part_ref is None) == (not instance.is_leaf)
 
 
-def test_shared_part_record_keeps_each_exports_centroid(repo):
-    # The Fusion part has its corner at the origin, the rebuild is centred:
-    # one PartRecord, two different centroids in their own frames.
+def test_shared_part_record_keeps_each_exports_frame(repo):
+    # The Fusion part has its corner at the origin and runs 50 mm along Y;
+    # the rebuild is centred and runs 50 mm along X. One PartRecord, two
+    # different canonical frames in their own coordinates.
     fusion = repo.read_tree(repo.commit(FUSION_PART, "fusion").tree).nodes[0]
     rebuild = repo.read_tree(repo.commit(FILES["fusion_rebuild"], "rebuild").tree).nodes[0]
     assert fusion.part_ref == rebuild.part_ref
-    assert fusion.centroid == pytest.approx((15, 25, 5), abs=1e-9)
-    assert rebuild.centroid == pytest.approx((0, 0, 0), abs=1e-9)
+    assert [row[3] for row in fusion.frame[:3]] == pytest.approx([15, 25, 5], abs=1e-9)
+    assert [row[3] for row in rebuild.frame[:3]] == pytest.approx([0, 0, 0], abs=1e-9)
+    # Principal axis 1 (the 50 mm direction) is +-Y in one and +-X in the other.
+    assert abs(fusion.frame[1][0]) == pytest.approx(1.0)
+    assert abs(rebuild.frame[0][0]) == pytest.approx(1.0)
 
 
 def test_inch_export_after_mm_adds_no_part_records(repo):

@@ -4,6 +4,7 @@ import dataclasses
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fixtures.make_drive_plate import BOLTS, INCH_FILE, MM_FILE, PLACEMENTS
 from fixtures.make_match_cases import BOLT_POSITIONS, BOLT_RENAMES
@@ -26,6 +27,7 @@ from diffforge.match import (
     match,
     pair_cost,
 )
+from diffforge.pose import rotation_deg
 from diffforge.store import Repo
 
 FUSION_PART = Path(__file__).parent / "fixtures" / "test-part-fusion.step"
@@ -50,7 +52,9 @@ def _shape(path):
 
 
 def _leaf(name="part", position=(0.0, 0.0, 0.0), descriptors=None, part_ref="p", instance_id=0) -> Leaf:
-    return Leaf(instance_id, name, part_ref, descriptors or _shape(FILES["l_bracket"]), position)
+    pose = np.eye(4)
+    pose[:3, 3] = position
+    return Leaf(instance_id, name, part_ref, descriptors or _shape(FILES["l_bracket"]), tuple(map(tuple, pose)))
 
 
 # --- cost ---------------------------------------------------------------
@@ -236,3 +240,31 @@ def test_two_equally_good_candidates_are_ambiguous():
 def test_clear_pick_is_not_ambiguous(repo):
     result, *_ = _match_files(repo, CASES["base"], CASES["bolts_reordered"])
     assert result.ambiguous == ()
+
+
+# --- world pose -----------------------------------------------------------
+
+
+def test_fusion_part_and_rebuild_drawn_along_other_axes_share_a_world_pose(repo):
+    (fusion,) = leaves(repo, repo.commit(FUSION_PART, "fusion").id)
+    (rebuild,) = leaves(repo, repo.commit(CASES["fusion_rebuild_placed"], "rebuild, placed").id)
+    assert fusion.part_ref == rebuild.part_ref
+    assert rebuild.position == pytest.approx(fusion.position, abs=1e-6)
+    # The block is symmetric along every axis, so its frame may differ by a
+    # 180 degree flip; rotation_deg discounts that.
+    assert rotation_deg(fusion.pose, rebuild.pose, fusion.descriptors) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_rotation_between_poses_of_a_chiral_part(repo):
+    (original,) = leaves(repo, repo.commit(FILES["l_bracket"], "bracket").id)
+    (turned,) = leaves(repo, repo.commit(FILES["l_bracket_rot45"], "bracket, turned 45").id)
+    assert rotation_deg(original.pose, turned.pose, original.descriptors) == pytest.approx(45.0, abs=1e-6)
+
+
+def test_spin_about_a_cylinders_own_axis_is_invisible(repo):
+    # The fixture cylinder's axis is world Z through the origin.
+    (cylinder,) = leaves(repo, repo.commit(FILES["cylinder"], "cylinder").id)
+    c, s = np.cos(np.radians(40)), np.sin(np.radians(40))
+    spin = np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+    spun = spin @ np.array(cylinder.pose)
+    assert rotation_deg(cylinder.pose, spun, cylinder.descriptors) == pytest.approx(0.0, abs=1e-6)

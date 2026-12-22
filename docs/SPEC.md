@@ -196,7 +196,7 @@ step ends with something runnable and a test.
      version, no triangulation), addressed by the sha256 of its bytes.
    - Tree: one node object per instance, addressed by a Merkle hash over
      part_ref, name, quantized transform, material (name and whether a
-     density is given), quantized own-frame centroid and the sorted child
+     density is given), quantized canonical frame and the sorted child
      hashes, so export order doesn't change it. The tree object lists the
      sorted root node hashes; `Commit.tree` is its hash.
    - Objects are written once, read-only, and never modified. When an
@@ -228,8 +228,9 @@ step ends with something runnable and a test.
    ambiguous; pairs matched to a dummy = added/removed. Identical
    instances matched by position first (minimum total displacement).
    Output is a list of per-attribute change records (D6).
-   - Input: the leaf instances of two commits, each with its world
-     centroid (world transform x the node's own-frame centroid) and its
+   - Input: the leaf instances of two commits, each with its world pose
+     (world transform x the node's canonical frame; the position used
+     below is the pose's translation, the world centroid) and its
      PartRecord descriptors.
    - Pair cost (weights are placeholders until calibration, D5):
      `W_DESCRIPTOR * descriptor_cost + W_POSITION * min(1, distance /
@@ -303,13 +304,20 @@ AssemblyNode   (one per instance; part of the tree hash)
   children      [instance_id]
   material      optional, as exported: name, and whether the file gives
                 a density. Lives here only, like the name.
-  centroid      leaf parts only: the part's centroid in this instance's
-                own definition frame, mm. A PartRecord can be shared by
-                exports that drew the part in different local frames
-                (the Fusion test part has its corner at the origin, its
-                CadQuery rebuild is centred), so the world position used
-                for matching is world transform x this centroid, never a
-                centroid taken from the shared PartRecord.
+  frame         leaf parts only: rigid 4x4 placing the PartRecord's
+                canonical frame (oriented principal axes, centroid as
+                translation; third axis flipped if needed to keep a
+                proper rotation) in this instance's own definition
+                coordinates, mm. A PartRecord can be shared by exports
+                that drew the part along different axes (the Fusion test
+                part has its corner at the origin and runs along Y, its
+                CadQuery rebuild is centred and runs along X), so the
+                part's world pose is world transform x this frame, never
+                anything taken from the shared PartRecord. On axes marked
+                ambiguous, orientation about that axis is undefined:
+                pose comparison ignores 180° flips about axes whose sign
+                is not strongly fixed, and any rotation about the one
+                defined axis of a part with two tied moments.
 
 PartRecord     (immutable; geometry only; stored once per unique
                fingerprint, so the same shape in two materials is one

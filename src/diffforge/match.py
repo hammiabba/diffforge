@@ -67,7 +67,12 @@ class Leaf:
     name: str
     part_ref: str
     descriptors: Descriptors
-    position: tuple[float, float, float]  # world centroid, mm
+    pose: tuple[tuple[float, ...], ...]  # 4x4 world pose of the canonical frame, mm
+
+    @property
+    def position(self) -> tuple[float, float, float]:
+        """World centroid, mm."""
+        return tuple(row[3] for row in self.pose[:3])
 
 
 @dataclass(frozen=True)
@@ -197,7 +202,7 @@ def _assign(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pa
 
 
 def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
-    """Leaf part instances of a commit, with world centroids."""
+    """Leaf part instances of a commit, with world poses."""
     tree = repo.read_tree(repo.read_commit(commit_id).tree)
     world: list[np.ndarray] = []
     parts: dict[str, Descriptors] = {}
@@ -209,8 +214,8 @@ def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
             continue
         if node.part_ref not in parts:
             parts[node.part_ref] = repo.read_part(node.part_ref).descriptors
-        position = world[-1] @ np.append(node.centroid, 1.0)
-        out.append(Leaf(node.instance_id, node.name, node.part_ref, parts[node.part_ref], tuple(position[:3])))
+        pose = world[-1] @ np.array(node.frame)
+        out.append(Leaf(node.instance_id, node.name, node.part_ref, parts[node.part_ref], _tuple(pose)))
     return out
 
 
@@ -238,6 +243,10 @@ def descriptor_cost(a: Descriptors, b: Descriptors) -> float:
     if a.handedness is not None and b.handedness is not None and a.handedness != b.handedness:
         cost += MIRROR_COST
     return cost
+
+
+def _tuple(matrix: np.ndarray) -> tuple[tuple[float, ...], ...]:
+    return tuple(tuple(float(v) for v in row) for row in matrix)
 
 
 def _distance(a: Leaf, b: Leaf) -> float:

@@ -11,7 +11,7 @@ from pathlib import Path
 import cadquery as cq
 
 from fixtures.make_drive_plate import export
-from fixtures.make_parts import l_bracket
+from fixtures.make_parts import fusion_rebuild, l_bracket
 
 HERE = Path(__file__).parent
 
@@ -43,7 +43,14 @@ FILES = {
     "part_replaced": HERE / "match_part_replaced.step",
     "bracket_mirrored": HERE / "match_bracket_mirrored.step",
     "shims_swapped": HERE / "match_shims_swapped.step",
+    "fusion_rebuild_placed": HERE / "fusion_rebuild_placed.step",
 }
+
+# Where the CadQuery rebuild of the Fusion test part must go to occupy the
+# same space as the Fusion export: the rebuild is centred and runs 50 mm
+# along X; the Fusion part has its corner at the origin and runs 50 mm
+# along Y.
+REBUILD_PLACEMENT = ((15, 25, 5), (0, 0, 1), 90)
 
 
 def _bolt() -> cq.Workplane:
@@ -56,6 +63,10 @@ def _shim(thickness: float) -> cq.Workplane:
 
 
 def build(variant: str) -> cq.Assembly:
+    if variant == "fusion_rebuild_placed":
+        placed = cq.Assembly(name="placed_rebuild")
+        placed.add(cq.Workplane().add(fusion_rebuild()), name="block", loc=cq.Location(*REBUILD_PLACEMENT))
+        return placed
     assembly = cq.Assembly(name="match_plate")
     assembly.add(cq.Workplane().box(160, 100, 8), name="base_plate")
 
