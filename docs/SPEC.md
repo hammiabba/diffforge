@@ -189,13 +189,14 @@ step ends with something runnable and a test.
      tolerance, so equal keys always mean a tolerance match), transforms
      to integer multiples of 1e-9 (rotation) and 1e-6 mm (translation).
      Stored objects keep the raw floats.
-   - PartRecord key = hash of the quantized geometry descriptors plus
-     material. On a key miss, existing PartRecords are searched with the
+   - PartRecord key = hash of the quantized geometry descriptors only.
+     On a key miss, existing PartRecords are searched with the
      tolerance comparison and a match is reused instead of storing a
      near-duplicate. Geometry is stored as BRepTools ASCII (fixed format
      version, no triangulation), addressed by the sha256 of its bytes.
    - Tree: one node object per instance, addressed by a Merkle hash over
-     part_ref, name, quantized transform, material and the sorted child
+     part_ref, name, quantized transform, material (name and whether a
+     density is given) and the sorted child
      hashes, so export order doesn't change it. The tree object lists the
      sorted root node hashes; `Commit.tree` is its hash.
    - Objects are written once, read-only, and never modified. When an
@@ -252,9 +253,12 @@ AssemblyNode   (one per instance; part of the tree hash)
                 when hashing); world transform derived on load (D4)
   parent        instance_id | null
   children      [instance_id]
-  material      optional, as exported
+  material      optional, as exported: name, and whether the file gives
+                a density. Lives here only, like the name.
 
-PartRecord     (immutable; stored once per unique fingerprint)
+PartRecord     (immutable; geometry only; stored once per unique
+               fingerprint, so the same shape in two materials is one
+               PartRecord)
   fingerprint_id
   descriptors   volume, surface_area, obb_dims, centroid (offset from
                 the OBB centre, principal-axis frame),
@@ -262,8 +266,6 @@ PartRecord     (immutable; stored once per unique fingerprint)
                 axes_ambiguous, handedness_weak, inertia_degenerate,
                 face_count,
                 edge_count, cylinder_radii
-  material      optional: name, and whether the file gives a density
-                (part of the key: same shape, other material = other part)
   source_ref    sha256 of the part's stored BREP geometry
 
 ChangeRecord   (diff output; not stored in commits)
@@ -380,8 +382,9 @@ tagged with the phase where it gets built.
 - **Part fingerprinting.** CAD exports are non-deterministic: re-export the
   same part and the bytes, tessellation, and float noise change, so
   identity can't be a file hash. Fingerprint = geometric descriptors
-  (volume, surface area, OBB dims, centroid, inertia eigenvalues) +
-  material if present, with face/edge counts as a weak secondary signal.
+  (volume, surface area, OBB dims, centroid, inertia eigenvalues), with
+  face/edge counts as a weak secondary signal. Material is not part of
+  the fingerprint; it is an attribute of the instance (AssemblyNode).
   - Trap: quantize-then-hash breaks at bucket edges (9.9999 vs 10.0001 go
     to different buckets, so a pure re-export reads as a change). Fix: hash
     only as a fast exact-match check; real decisions compare descriptor

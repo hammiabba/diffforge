@@ -80,7 +80,7 @@ def test_tree_round_trips_names_structure_and_raw_transforms(repo):
         (node,) = [n for n in tree.nodes if n.name == instance.name]
         # Raw, not quantized: exactly the loader's floats.
         assert node.transform == tuple(tuple(row) for row in instance.transform.tolist())
-        assert node.material == instance.material
+        assert (node.material, node.has_density) == (instance.material, instance.has_density)
         parent = None if node.parent is None else tree.nodes[node.parent].name
         expected_parent = None if instance.parent is None else assembly.instances[instance.parent].name
         assert parent == expected_parent
@@ -142,12 +142,19 @@ def test_key_miss_falls_back_to_tolerance_match(repo):
     assert repo._find_matching_part(nudged) == stored.fingerprint_id
 
 
-def test_material_is_part_of_part_identity(repo):
-    repo.commit(MM_FILE, "drive plate")
-    stored = [p for p in repo.parts() if p.descriptors.material == "steel"][0]
-    other = dataclasses.replace(stored.descriptors, material="aluminium")
-    assert model.fingerprint(other) != stored.fingerprint_id
-    assert repo._find_matching_part(other) is None
+def test_same_geometry_in_two_materials_is_one_part_record(repo):
+    assembly = load_assembly(MM_FILE)
+    steel = repo.commit_assembly(assembly, "steel motor")
+    parts = {p.fingerprint_id for p in repo.parts()}
+    assembly.by_name("motor")[0].material = "aluminium"
+    aluminium = repo.commit_assembly(assembly, "aluminium motor")
+
+    assert {p.fingerprint_id for p in repo.parts()} == parts
+    # Material is on the node, so it still changes the tree hash.
+    assert aluminium.tree != steel.tree
+    motors = [[n for n in repo.read_tree(c.tree).nodes if n.name == "motor"][0] for c in (steel, aluminium)]
+    assert [m.material for m in motors] == ["steel", "aluminium"]
+    assert motors[0].part_ref == motors[1].part_ref
 
 
 def test_log_and_read_commit(repo):

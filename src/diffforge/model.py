@@ -35,7 +35,7 @@ assert 10 ** -(DESCRIPTOR_DIGITS - 1) <= REL_TOL
 @dataclass(frozen=True)
 class PartRecord:
     fingerprint_id: str
-    descriptors: Descriptors  # includes material name and whether it has a density
+    descriptors: Descriptors  # geometry only; material is on AssemblyNode
     source_ref: str  # hash of the stored BREP geometry
 
 
@@ -48,6 +48,7 @@ class AssemblyNode:
     parent: int | None
     children: tuple[int, ...]
     material: str | None
+    has_density: bool  # the file gives a density for the material
 
 
 @dataclass(frozen=True)
@@ -87,10 +88,8 @@ def descriptors_from_json(data: dict) -> Descriptors:
 
 
 def fingerprint(d: Descriptors) -> str:
-    """PartRecord key: hash of the quantized geometry descriptors plus material."""
+    """PartRecord key: hash of the quantized geometry descriptors."""
     payload = {name: _quantize(getattr(d, name)) for name in GEOMETRY_FIELDS}
-    payload["material"] = d.material
-    payload["has_density"] = d.has_density
     return sha256(canonical_json({"type": "part", "descriptors": payload}))
 
 
@@ -115,25 +114,29 @@ def part_from_json(data: dict) -> PartRecord:
 # components in does not change the hash.
 
 
-def node_hash(part_ref: str | None, name: str, transform, material: str | None, child_hashes: list[str]) -> str:
+def node_hash(
+    part_ref: str | None, name: str, transform, material: str | None, has_density: bool, child_hashes: list[str]
+) -> str:
     payload = {
         "type": "node",
         "part_ref": part_ref,
         "name": name,
         "transform": quantize_transform(transform),
         "material": material,
+        "has_density": has_density,
         "children": sorted(child_hashes),
     }
     return sha256(canonical_json(payload))
 
 
-def node_to_json(part_ref, name, transform, material, child_hashes: list[str]) -> dict:
+def node_to_json(part_ref, name, transform, material, has_density, child_hashes: list[str]) -> dict:
     return {
         "type": "node",
         "part_ref": part_ref,
         "name": name,
         "transform": [[float(v) for v in row] for row in transform],
         "material": material,
+        "has_density": has_density,
         "children": sorted(child_hashes),
     }
 

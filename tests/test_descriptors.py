@@ -137,11 +137,6 @@ def test_inch_export_matches_mm_export_per_part():
         assert mismatches(describe(a), describe(b)) == [], a.name
 
 
-def test_material_is_carried_from_the_loader(parts):
-    assert parts["fusion"].material == "Steel" and parts["fusion"].has_density
-    assert parts["fusion_rebuild"].material is None and not parts["fusion_rebuild"].has_density
-
-
 def test_third_moment_of_a_cone():
     # Apex at the origin, axis +Z: the density along z is proportional to
     # z**2, which gives a central third moment of -V * h**3 / 160.

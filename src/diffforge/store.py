@@ -78,7 +78,7 @@ class Repo:
 
     def commit_assembly(self, assembly: Assembly, message: str) -> Commit:
         # Identical instances share one definition; describe it once.
-        parts_by_definition: dict[tuple, str] = {}
+        parts_by_definition: dict[str, str] = {}
         root_hashes = [self._write_node(assembly, i, parts_by_definition) for i in assembly.roots]
         tree = model.tree_hash(root_hashes)
         self._write_json(tree, model.tree_to_json(root_hashes))
@@ -96,20 +96,19 @@ class Repo:
         self._set_ref(MAIN, commit_id)
         return model.commit_from_json(commit_id, data)
 
-    def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict[tuple, str]) -> str:
+    def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict[str, str]) -> str:
         instance = assembly.instances[instance_id]
         children = [self._write_node(assembly, c, parts_by_definition) for c in instance.children]
         part_ref = None
         if instance.is_leaf:
-            # Material can sit on the instance rather than the definition.
-            key = (instance.definition, instance.material, instance.has_density)
-            if key not in parts_by_definition:
-                parts_by_definition[key] = self._store_part(instance)
-            part_ref = parts_by_definition[key]
+            if instance.definition not in parts_by_definition:
+                parts_by_definition[instance.definition] = self._store_part(instance)
+            part_ref = parts_by_definition[instance.definition]
 
         transform = instance.transform.tolist()
-        address = model.node_hash(part_ref, instance.name, transform, instance.material, children)
-        self._write_json(address, model.node_to_json(part_ref, instance.name, transform, instance.material, children))
+        node = (part_ref, instance.name, transform, instance.material, instance.has_density, children)
+        address = model.node_hash(*node)
+        self._write_json(address, model.node_to_json(*node))
         return address
 
     def _store_part(self, instance: Instance) -> str:
@@ -131,10 +130,7 @@ class Repo:
         # Hash keys miss when a value sits on a bucket edge, so fall back to
         # tolerance comparison before deciding the part is new.
         for record in self.parts():
-            other = record.descriptors
-            if (other.material, other.has_density) != (d.material, d.has_density):
-                continue
-            if not mismatches(other, d):
+            if not mismatches(record.descriptors, d):
                 return record.fingerprint_id
         return None
 
@@ -176,6 +172,7 @@ class Repo:
                 parent=parent,
                 children=children,
                 material=data["material"],
+                has_density=data["has_density"],
             )
             return instance_id
 

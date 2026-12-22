@@ -80,11 +80,10 @@ class Descriptors:
     face_count: int  # weak signal: kernels split faces differently
     edge_count: int  # weak signal
     cylinder_radii: tuple[float, ...]  # mm, one per cylindrical face, ascending
-    material: str | None = None
-    has_density: bool = False
 
 
-# Geometry only; material is compared separately (material_changed in D6).
+# Descriptors are geometry only. Material lives on the assembly node, like
+# the name, and is compared there (material_changed in D6).
 GEOMETRY_FIELDS = [
     "volume",
     "surface_area",
@@ -99,7 +98,7 @@ GEOMETRY_FIELDS = [
 
 
 def describe(instance: Instance) -> Descriptors:
-    return describe_shape(instance.shape, instance.material, instance.has_density)
+    return describe_shape(instance.shape)
 
 
 class Frame(NamedTuple):
@@ -134,7 +133,7 @@ def principal_frame(shape: TopoDS_Shape) -> Frame:
     return Frame(volume, centroid, eigenvalues, axes, np.abs(skew))
 
 
-def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density: bool = False) -> Descriptors:
+def describe_shape(shape: TopoDS_Shape) -> Descriptors:
     volume, centroid, eigenvalues, axes, skew = principal_frame(shape)
     surface = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, surface)
@@ -164,8 +163,6 @@ def describe_shape(shape: TopoDS_Shape, material: str | None = None, has_density
         face_count=_count(shape, TopAbs_FACE),
         edge_count=_count(shape, TopAbs_EDGE),
         cylinder_radii=_cylinder_radii(shape),
-        material=material,
-        has_density=has_density,
     )
 
 
