@@ -25,6 +25,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors, unique_radii
+from diffforge.model import Tree
 from diffforge.store import Repo
 
 # D1: a pair costing this much or more is reported as removed + added.
@@ -208,47 +209,63 @@ def _assign(before: list[Leaf], after: list[Leaf], size: float) -> tuple[list[Pa
     unmatched therefore costs MAX_PAIR_COST in total, so the assignment
     keeps a real pair exactly when it costs less than that.
     """
-    n, m = len(before), len(after)
-    if n == 0 or m == 0:
+    if not before or not after:
         return [], before, after
-    cost = np.full((n + m, m + n), FORBIDDEN)
-    cost[:n, :m] = [[pair_cost(b, a, size) for a in after] for b in before]
-    cost[:n, m:][np.diag_indices(n)] = MAX_PAIR_COST / 2
-    cost[n:, :m][np.diag_indices(m)] = MAX_PAIR_COST / 2
-    cost[n:, m:] = 0.0
+    cost = np.array([[pair_cost(b, a, size) for a in after] for b in before])
 
     pairs, matched_before, matched_after = [], set(), set()
-    for row, col in zip(*linear_sum_assignment(cost)):
-        if row < n and col < m:
-            pairs.append(Pair(before[row].instance_id, after[col].instance_id, float(cost[row, col])))
-            matched_before.add(row)
-            matched_after.add(col)
+    for row, col in padded_assignment(cost, MAX_PAIR_COST):
+        pairs.append(Pair(before[row].instance_id, after[col].instance_id, float(cost[row, col])))
+        matched_before.add(row)
+        matched_after.add(col)
     removed = [b for i, b in enumerate(before) if i not in matched_before]
     added = [a for j, a in enumerate(after) if j not in matched_after]
     return pairs, removed, added
 
 
-def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
-    """Leaf part instances of a commit, with world poses."""
-    tree = repo.read_tree(repo.read_commit(commit_id).tree)
+def padded_assignment(cost: np.ndarray, max_pair_cost: float) -> list[tuple[int, int]]:
+    """(row, col) pairs of a minimum-cost assignment that may leave rows and columns unmatched.
+
+    The n x m pair costs are padded with dummies as described in _assign,
+    so a pair is kept exactly when it costs less than max_pair_cost.
+    """
+    n, m = cost.shape
+    padded = np.full((n + m, m + n), FORBIDDEN)
+    padded[:n, :m] = cost
+    padded[:n, m:][np.diag_indices(n)] = max_pair_cost / 2
+    padded[n:, :m][np.diag_indices(m)] = max_pair_cost / 2
+    padded[n:, m:] = 0.0
+    return [(int(r), int(c)) for r, c in zip(*linear_sum_assignment(padded)) if r < n and c < m]
+
+
+def world_transforms(tree: Tree) -> list[np.ndarray]:
+    """World transform of every node, indexed by instance_id."""
     world: list[np.ndarray] = []
-    parts: dict[str, Descriptors] = {}
-    out = []
     for node in tree.nodes:  # depth-first, so a parent's world transform is ready
         local = np.array(node.transform)
         world.append(local if node.parent is None else world[node.parent] @ local)
+    return world
+
+
+def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
+    """Leaf part instances of a commit, with world poses."""
+    tree = repo.read_tree(repo.read_commit(commit_id).tree)
+    world = world_transforms(tree)
+    parts: dict[str, Descriptors] = {}
+    out = []
+    for node in tree.nodes:
         if node.part_ref is None:
             continue
         if node.part_ref not in parts:
             parts[node.part_ref] = repo.read_part(node.part_ref).descriptors
-        pose = world[-1] @ np.array(node.frame)
+        pose = world[node.instance_id] @ np.array(node.frame)
         leaf = Leaf(
             node.instance_id,
             node.name,
             node.part_ref,
             parts[node.part_ref],
             _tuple(pose),
-            _tuple(world[-1]),
+            _tuple(world[node.instance_id]),
             node.material,
             node.has_density,
         )
