@@ -6,6 +6,7 @@ whole process, so a file's bytes depend on what the same process wrote
 before it. Running in-process after other exports would give other ids.
 """
 
+import difflib
 import os
 import shutil
 import subprocess
@@ -31,6 +32,13 @@ def _regenerate(module: str, root: Path) -> Path:
     return out
 
 
+def _first_differences(committed: Path, regenerated: Path, limit: int = 12) -> str:
+    lines = difflib.unified_diff(
+        committed.read_text().splitlines(), regenerated.read_text().splitlines(), "committed", "regenerated", n=0, lineterm=""
+    )
+    return "\n".join(list(lines)[:limit])
+
+
 @pytest.fixture(scope="module")
 def regenerated(tmp_path_factory) -> dict[str, Path]:
     return {module: _regenerate(module, tmp_path_factory.mktemp(module)) for module in GENERATORS}
@@ -43,7 +51,8 @@ def test_generator_reproduces_committed_files(module, regenerated):
     for path in written:
         committed = FIXTURES / path.name
         assert committed.exists(), f"{path.name} is generated but not committed"
-        assert path.read_bytes() == committed.read_bytes(), f"{path.name} differs from the committed file"
+        if path.read_bytes() != committed.read_bytes():
+            pytest.fail(f"{path.name} differs from the committed file:\n{_first_differences(committed, path)}")
 
 
 def test_every_committed_step_file_has_a_generator(regenerated):
