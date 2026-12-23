@@ -34,12 +34,29 @@ def pin_header(model) -> None:
     header.Apply(model)
 
 
-def write_shape(shape: cq.Shape, path: Path, unit: str = "MM") -> None:
+# OCC's default schema. AP242DIS is the other one this OCC writes.
+AP214 = "AP214IS"
+AP242 = "AP242DIS"
+
+
+def set_schema(schema: str) -> None:
+    """Select the schema for the next export.
+
+    Call after constructing the writer: OCC registers the setting when the
+    first STEP writer is created, so setting it earlier fails. It is
+    process-wide, so every export sets it rather than relying on the last.
+    """
+    if not Interface_Static.SetCVal_s("write.step.schema", schema):
+        raise ValueError(f"unknown STEP schema: {schema}")
+
+
+def write_shape(shape: cq.Shape, path: Path, unit: str = "MM", schema: str = AP214) -> None:
     """Write one shape as a plain (non-assembly) STEP file in `unit`.
 
     Same settings as CadQuery's Shape.exportStep defaults, plus the pinned header.
     """
     writer = STEPControl_Writer()
+    set_schema(schema)
     Interface_Static.SetIVal_s("write.surfacecurve.mode", 1)
     Interface_Static.SetIVal_s("write.precision.mode", 0)
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")

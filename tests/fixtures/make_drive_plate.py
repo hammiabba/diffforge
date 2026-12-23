@@ -23,7 +23,7 @@ from OCP.TDataStd import TDataStd_Name
 from OCP.TDF import TDF_Label, TDF_LabelSequence
 from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 
-from fixtures.step_header import pin_header
+from fixtures.step_header import AP214, pin_header, set_schema
 
 HERE = Path(__file__).parent
 MM_FILE = HERE / "drive_plate_mm.step"
@@ -127,7 +127,9 @@ def _rename_components(doc, rename: dict[str, str]) -> None:
                 TDataStd_Name.Set_s(component, TCollection_ExtendedString(new))
 
 
-def export(assembly: cq.Assembly, path: Path, unit: str, rename: dict[str, str] | None = None) -> None:
+def export(
+    assembly: cq.Assembly, path: Path, unit: str, rename: dict[str, str] | None = None, schema: str = AP214
+) -> None:
     """Write STEP with lengths converted from mm into `unit` ("MM" or "INCH").
 
     rename maps instance names in the assembly to the names written to STEP.
@@ -137,6 +139,7 @@ def export(assembly: cq.Assembly, path: Path, unit: str, rename: dict[str, str] 
     _rename_components(doc, rename or {})
 
     writer = STEPCAFControl_Writer()
+    set_schema(schema)
     writer.SetNameMode(True)
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
     Interface_Static.SetCVal_s("write.step.unit", unit)
