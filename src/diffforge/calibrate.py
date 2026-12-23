@@ -20,17 +20,29 @@ after removing the known motion.
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from diffforge.descriptors import Descriptors, describe_with_frame
+from diffforge.descriptors import GEOMETRY_FIELDS, Descriptors, describe_with_frame
 from diffforge.ingest import load_assembly
 
 STEP_SUFFIXES = {".step", ".stp"}
 PLACEMENTS_FILE = "placements.json"
+
+SAME_PART = "same_part"
+DIFFERENT_PART = "different_part"
+
+# Handedness of two different parts says nothing about how close they are
+# (most parts share one), so it is only measured within a part.
+SAME_PART_ONLY = {"handedness"}
+# These depend on an arbitrary choice of axes when two principal moments
+# tie, so they are skipped for such parts, as the matcher does.
+AXIS_DEPENDENT = {"obb_dims", "centroid"}
 
 
 @dataclass(frozen=True)
@@ -94,3 +106,95 @@ def _read_placements(folder: Path, stems: set[str]) -> dict[str, np.ndarray]:
             raise ValueError(f"{PLACEMENTS_FILE}: {stem} is not a 4x4 matrix")
         out[stem] = m
     return out
+
+
+@dataclass(frozen=True)
+class Measurement:
+    """Difference in one field between two exports.
+
+    abs_diff is in the field's units (mm, mm^2, mm^3, mm^5, a count).
+    rel_diff is dimensionless: the difference over the larger magnitude,
+    except for the centroid offset, which sits near zero and is divided by
+    the part's largest OBB dim. NaN means not measured; note says why.
+    """
+
+    kind: str  # SAME_PART or DIFFERENT_PART
+    field: str
+    part_a: str
+    source_a: str
+    part_b: str
+    source_b: str
+    abs_diff: float
+    rel_diff: float
+    note: str = ""
+
+
+def measure(samples: list[Sample]) -> list[Measurement]:
+    """Every field of every pair of samples: same-part pairs first, then different-part pairs."""
+    pairs = list(itertools.combinations(samples, 2))
+    out = []
+    for a, b in pairs:
+        if a.part == b.part:
+            out.extend(_measure_pair(SAME_PART, a, b))
+    for a, b in pairs:
+        if a.part != b.part:
+            out.extend(_measure_pair(DIFFERENT_PART, a, b))
+    return out
+
+
+def _measure_pair(kind: str, a: Sample, b: Sample) -> list[Measurement]:
+    out = []
+    for name in GEOMETRY_FIELDS:
+        if kind == DIFFERENT_PART and name in SAME_PART_ONLY:
+            continue
+        absolute, relative, note = field_difference(name, a.descriptors, b.descriptors)
+        out.append(Measurement(kind, name, a.part, a.source, b.part, b.source, absolute, relative, note))
+    return out
+
+
+def field_difference(name: str, a: Descriptors, b: Descriptors) -> tuple[float, float, str]:
+    """(absolute, relative, note) difference of one descriptor field."""
+    if name in AXIS_DEPENDENT and (a.inertia_degenerate or b.inertia_degenerate):
+        return math.nan, math.nan, "inertia_degenerate"
+    x, y = getattr(a, name), getattr(b, name)
+    if name == "handedness":
+        if x is None or y is None:
+            return math.nan, math.nan, "handedness unknown"
+        differ = float(x != y)
+        return differ, differ, ""
+    if name == "cylinder_radii":
+        return _radii_difference(x, y)
+    if name == "centroid":
+        absolute = float(np.max(np.abs(np.subtract(x, y))))
+        return absolute, absolute / max(max(a.obb_dims), max(b.obb_dims)), ""
+    x, y = np.atleast_1d(np.asarray(x, dtype=float)), np.atleast_1d(np.asarray(y, dtype=float))
+    return float(np.max(np.abs(x - y))), _relative(x, y), ""
+
+
+def _relative(x: np.ndarray, y: np.ndarray) -> float:
+    """Largest per-component |x - y| / max(|x|, |y|); 0 where both are 0."""
+    scale = np.maximum(np.abs(x), np.abs(y))
+    diff = np.abs(x - y)
+    ratio = np.divide(diff, scale, out=np.zeros_like(diff), where=scale > 0)
+    return float(np.max(ratio))
+
+
+def _radii_difference(x: tuple[float, ...], y: tuple[float, ...]) -> tuple[float, float, str]:
+    """Hausdorff distance between the two sets of cylinder radii.
+
+    Every radius on each side is paired with the nearest radius on the
+    other side, so a cylinder written as two half faces by one kernel and
+    as one face by another adds no difference. With cylinders on one side
+    only, the difference is infinite.
+    """
+    if not x and not y:
+        return 0.0, 0.0, ""
+    if not x or not y:
+        return math.inf, math.inf, "cylinders on one side only"
+    absolute = relative = 0.0
+    for here, there in ((x, y), (y, x)):
+        for r in here:
+            nearest = min(there, key=lambda s: abs(s - r))
+            absolute = max(absolute, abs(r - nearest))
+            relative = max(relative, abs(r - nearest) / max(r, nearest))
+    return absolute, relative, ""
