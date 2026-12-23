@@ -500,6 +500,20 @@ interference check, the APS Viewer, FastAPI.
   the other is simply removed. A subassembly left with no children is
   dropped. Subassembly names are not compared by the diff, so a renamed
   subassembly keeps its base name (limitation).
+- **Additions (D6).** Each side's added leaves are put in base terms (the
+  side's moves of the subassembly they hang on taken out) and matched,
+  ours' against theirs', with the step 5 matcher. A matched pair with no
+  differences (the diff's per-pair records) is added once, from ours; a
+  pair with differences, or an ambiguous pick, is a conflict (kind
+  `added`, with the differences); unmatched additions are all added.
+  Because identical instances are always paired by displacement, the
+  same part added in two different places on the two branches is a
+  conflict, not two parts.
+  - An added leaf hangs on the base subassembly its side's parent
+    matches; new subassemblies between (an added group) are created with
+    it, with the side's local transforms. The node hung on the base
+    subassembly gets a local transform that puts it where the side has
+    it, so it follows whatever move the merged subassembly ends up with.
 
 ## Manifest schema (what a commit stores)
 

@@ -11,6 +11,10 @@ geometry_changed, renamed, material_changed):
 - removed on one side and changed on the other: a conflict;
 - removed on one side and untouched or removed on the other: removed.
 
+Parts added on both branches are matched against each other with the
+same matcher (D6): a match with no differences is added once, a match
+that differs is a conflict, and unmatched additions are all added.
+
 The merged tree starts as a copy of the base. A change is applied as a
 new local transform (relative to the parent, mm), so that a part moved on
 one branch keeps following its subassembly if the other branch moves it.
@@ -28,7 +32,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from diffforge.diff import Comparison, _geometry_differences, _is_move, _motion, _moved_by, compare
+from diffforge.diff import Comparison, _geometry_differences, _is_move, _motion, _moved_by, _pair_records, compare
+from diffforge.match import Leaf, match
 from diffforge.model import AssemblyNode, ChangeRecord
 from diffforge.store import Repo
 
@@ -40,12 +45,15 @@ ATTRIBUTES = ("moved", "geometry_changed", "renamed", "material_changed")
 class Conflict:
     """One thing the two branches disagree on. No merge commit is written while any exist."""
 
-    # An attribute from ATTRIBUTES, or "removed": removed on one side,
-    # changed on the other.
+    # An attribute from ATTRIBUTES; "removed": removed on one side,
+    # changed on the other; "added": added on both sides, differently.
     kind: str
-    base_ref: int  # instance_id in the base
+    base_ref: int | None  # instance_id in the base; None for an addition
     ours: tuple[ChangeRecord, ...] = ()  # records of diff(base, ours) involved
     theirs: tuple[ChangeRecord, ...] = ()  # and of diff(base, theirs)
+    # For "added": how theirs' part differs from ours' (refs: ours' and
+    # theirs' instance_ids), as diff records.
+    differences: tuple[ChangeRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,14 +78,19 @@ class _Side:
         self.base = comparison.tree_a
         self.tree = comparison.tree_b
         self.partner = {p.before: p.after for p in comparison.matching.matched}
+        # Base subassembly for each matched subassembly of this side.
+        self.base_of = {t: s for s, t in comparison.subassemblies.pairs.items()}
         self.changes: dict[int, dict[str, ChangeRecord]] = defaultdict(dict)
         self.removed: dict[int, ChangeRecord] = {}
+        self.added: dict[int, ChangeRecord] = {}  # by this side's instance_id
         for r in comparison.records:
             if r.kind in ATTRIBUTES:
                 self.changes[r.before_ref][r.kind] = r
             elif r.kind == "removed":
                 self.removed[r.before_ref] = r
-            elif r.kind in ("ambiguous", "restructured", "added"):
+            elif r.kind == "added":
+                self.added[r.after_ref] = r
+            elif r.kind in ("ambiguous", "restructured"):
                 raise NotImplementedError(f"merging {r.kind} records")
 
     def moved(self, n: int) -> ChangeRecord | None:
@@ -89,13 +102,41 @@ class _Side:
         Parts below a moved subassembly are reported relative to its
         motion, so this is what n's own change is on top of.
         """
-        node = self.base.tree.nodes[n].parent
+        return self.motion_at(self.base.tree.nodes[n].parent)
+
+    def motion_at(self, node: int | None) -> np.ndarray:
+        """World motion this side gave base node `node`: its own move, else its nearest moved ancestor's."""
         while node is not None:
             record = self.moved(node)
             if record is not None:
                 return np.array(record.detail["motion"])
             node = self.base.tree.nodes[node].parent
         return np.eye(4)
+
+    def anchor(self, y: int) -> tuple[int | None, list[int]]:
+        """Where this side's added node y hangs in the base.
+
+        Returns the nearest ancestor of y that matches a base subassembly
+        (as a base instance_id, None if there is none) and this side's
+        subassemblies between it and y, top first: new ones, to be
+        created along with y.
+        """
+        chain = []
+        node = self.tree.tree.nodes[y].parent
+        while node is not None and node not in self.base_of:
+            chain.append(node)
+            node = self.tree.tree.nodes[node].parent
+        return (None if node is None else self.base_of[node]), chain[::-1]
+
+    def in_base_terms(self, y: int) -> Leaf:
+        """Added leaf y with this side's moves of the subassemblies around it taken out.
+
+        Additions on the two sides are compared like this, since a
+        subassembly one side moved is placed by the merge, not by the
+        addition.
+        """
+        anchor, _ = self.anchor(y)
+        return _moved_by(np.linalg.inv(self.motion_at(anchor)), self.c.after[y])
 
     def local_motion(self, n: int) -> np.ndarray:
         """n's move beyond its reference: world motion = reference @ local_motion."""
@@ -128,6 +169,10 @@ class _Merge:
             for n in self.base.tree.nodes
         }
         self.dropped: set[int] = set()
+        self.new_roots: list[int] = []
+        # Merged node per (side, that side's instance_id) for added nodes, so
+        # two parts added into one new subassembly share it.
+        self.created: dict[tuple[str, int], int] = {}
 
     def outcome(self) -> MergeOutcome:
         for node in self.base.tree.nodes:
@@ -135,6 +180,7 @@ class _Merge:
                 self._leaf(node.instance_id)
             else:
                 self._subassembly(node.instance_id)
+        self._additions()
         if self.conflicts:
             return MergeOutcome((), (), tuple(self.conflicts))
         self._prune()
@@ -248,6 +294,58 @@ class _Merge:
         parent = self.base.tree.nodes[n].parent
         return world if parent is None else np.linalg.inv(self.base.world[parent]) @ world
 
+    # --- additions ----------------------------------------------------------
+
+    def _additions(self) -> None:
+        ours = {y: self.ours.in_base_terms(y) for y in sorted(self.ours.added)}
+        theirs = {y: self.theirs.in_base_terms(y) for y in sorted(self.theirs.added)}
+        result = match(list(ours.values()), list(theirs.values()))
+        # An ambiguous pick is still a pairing of two additions: if it is
+        # not clean, it conflicts like any other.
+        for pair in result.matched + result.ambiguous:
+            differences = _pair_records(ours[pair.before], theirs[pair.after])
+            if differences or pair in result.ambiguous:
+                self.conflicts.append(
+                    Conflict("added", None, (self.ours.added[pair.before],), (self.theirs.added[pair.after],), tuple(differences))
+                )
+            else:
+                self._place(self.ours, "ours", pair.before)
+        for y in result.removed:  # added on ours only
+            self._place(self.ours, "ours", y)
+        for y in result.added:  # added on theirs only
+            self._place(self.theirs, "theirs", y)
+
+    def _place(self, side: _Side, label: str, y: int) -> None:
+        """Add side's new leaf y, and any new subassemblies around it, to the merged tree.
+
+        The node hung on the base subassembly gets a local transform that
+        puts it where the side has it, with the side's moves of that
+        subassembly taken out: the merged subassembly applies whatever
+        move it ends up with. Nodes below that keep the side's own local
+        transforms.
+        """
+        anchor, chain = side.anchor(y)
+        parent = anchor
+        for depth, n in enumerate([*chain, y]):
+            key = (label, n)
+            if key not in self.created:
+                node = side.tree.tree.nodes[n]
+                if depth == 0:
+                    world = np.linalg.inv(side.motion_at(anchor)) @ side.tree.world[n]
+                    transform = world if anchor is None else np.linalg.inv(self.base.world[anchor]) @ world
+                else:
+                    transform = np.array(node.transform)
+                new_id = len(self.drafts)
+                self.drafts[new_id] = _Draft(
+                    node.part_ref, node.name, transform, node.material, node.has_density, node.frame
+                )
+                if parent is None:
+                    self.new_roots.append(new_id)
+                else:
+                    self.drafts[parent].children.append(new_id)
+                self.created[key] = new_id
+            parent = self.created[key]
+
     # --- conflicts and output ---------------------------------------------
 
     def _conflict(self, kind: str, n: int, ours: list[ChangeRecord], theirs: list[ChangeRecord]) -> None:
@@ -284,5 +382,5 @@ class _Merge:
             )
             return instance_id
 
-        roots = tuple(visit(r, None) for r in self.base.tree.roots if r not in self.dropped)
+        roots = tuple(visit(r, None) for r in [*self.base.tree.roots, *self.new_roots] if r not in self.dropped)
         return tuple(nodes), roots

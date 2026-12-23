@@ -23,6 +23,7 @@ EXPECTED_RECORD = {
     "washer_removed": ("removed", "washer"),
     "washer_moved": ("moved", "washer"),
     "bolt_added": ("added", "bolt_3"),
+    "bolt_added_elsewhere": ("added", "bolt_3"),
 }
 
 
@@ -50,6 +51,27 @@ def _named(repo, a: str, b: str) -> list[tuple[str, str]]:
     return sorted(out)
 
 
+def _changes(repo, a: str, b: str) -> list[tuple]:
+    """diff(a, b) as (kind, part name, the values that changed), rounded so two diffs can be compared."""
+    names_a = {leaf.instance_id: leaf.name for leaf in leaves(repo, a)}
+    names_b = {leaf.instance_id: leaf.name for leaf in leaves(repo, b)}
+    out = []
+    for r in diff(repo, a, b):
+        name = names_a[r.before_ref] if r.kind == "removed" else names_b[r.after_ref]
+        d = r.detail
+        if r.kind == "moved":
+            direction = None if d["direction"] is None else tuple(round(v, 6) for v in d["direction"])
+            values = (round(d["distance_mm"], 6), direction, round(d["rotation_deg"] or 0.0, 4))
+        elif r.kind == "geometry_changed":
+            values = (tuple(sorted(d["fields"])), round(d["volume_delta"], 3), round(d["area_delta"], 3))
+        elif r.kind in ("renamed", "material_changed"):
+            values = (str(d["before"]), str(d["after"]))
+        else:
+            values = ()
+        out.append((r.kind, name, values))
+    return sorted(out)
+
+
 # --- fixtures -----------------------------------------------------------------
 
 
@@ -63,9 +85,9 @@ def test_each_variant_differs_from_the_base_by_exactly_its_changes(repo, variant
 # --- helpers --------------------------------------------------------------------
 
 
-def _fork(repo, ours: str, theirs: str, files=FILES) -> tuple[str, str, str]:
+def _fork(repo, ours: str, theirs: str, files=FILES, base="base") -> tuple[str, str, str]:
     """main: base - ours, branch theirs: base - theirs (fixture variants). Returns the three ids."""
-    base = repo.commit(files["base"], "base").id
+    base = repo.commit(files[base], "base").id
     repo.branch("theirs")
     ours_id = repo.commit(files[ours], ours).id
     repo.switch("theirs")
@@ -83,9 +105,9 @@ def _expected(repo, variant: str, files=FILES) -> str:
     return commit_id
 
 
-def _merge_commit(repo, ours: str, theirs: str, files=FILES) -> tuple[str, str, str, str]:
+def _merge_commit(repo, ours: str, theirs: str, files=FILES, base="base") -> tuple[str, str, str, str]:
     """Fork, merge clean, commit the merged tree on main. Returns base, ours, theirs, merged ids."""
-    base, ours_id, theirs_id = _fork(repo, ours, theirs, files)
+    base, ours_id, theirs_id = _fork(repo, ours, theirs, files, base)
     outcome = three_way(repo, base, ours_id, theirs_id)
     assert outcome.conflicts == ()
     merged = repo.commit_merge(repo.write_tree(outcome.nodes, outcome.roots), theirs_id, "merge").id
@@ -186,3 +208,38 @@ def test_a_subassembly_whose_parts_are_all_removed_is_dropped(repo):
     _, _, _, merged = _merge_commit(repo, "mount_removed", "base", SUB)
     assert MOUNT not in _base_names(repo, merged).values()
     assert diff(repo, merged, _expected(repo, "mount_removed", SUB)) == []
+
+
+# --- additions ------------------------------------------------------------------
+
+
+def test_the_same_bolt_added_on_both_branches_is_added_once(repo):
+    base, _, _, merged = _merge_commit(repo, "bolt_added", "bolt_added_pin_longer")
+    assert _named(repo, base, merged) == [("added", "bolt_3"), ("geometry_changed", "pin")]
+    assert diff(repo, merged, _expected(repo, "bolt_added_pin_longer")) == []
+
+
+def test_disjoint_changes_merge_cleanly_and_each_side_sees_the_other(repo):
+    base, ours_id, theirs_id, merged = _merge_commit(repo, "ours_disjoint", "theirs_disjoint")
+    # From ours, the merge adds exactly theirs' changes, and the other way round.
+    assert _changes(repo, ours_id, merged) == _changes(repo, base, theirs_id)
+    assert _changes(repo, theirs_id, merged) == _changes(repo, base, ours_id)
+    assert diff(repo, merged, _expected(repo, "disjoint_merged")) == []
+
+
+def test_the_same_bolt_added_in_different_places_is_a_conflict(repo):
+    base, ours_id, theirs_id = _fork(repo, "bolt_added", "bolt_added_elsewhere")
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "added"
+    assert conflict.base_ref is None
+    assert [r.kind for r in conflict.ours] == [r.kind for r in conflict.theirs] == ["added"]
+    (moved,) = conflict.differences
+    assert moved.kind == "moved"
+    assert moved.detail["distance_mm"] == pytest.approx(120.0)  # bolt_3 at x = -60 on one side, +60 on the other
+
+
+def test_an_added_subassembly_is_added_with_its_parts(repo):
+    # The base has no motor mount; ours adds it, bracket and motor inside.
+    _, _, _, merged = _merge_commit(repo, "base", "mount_removed", SUB, base="mount_removed")
+    assert MOUNT in _base_names(repo, merged).values()
+    assert diff(repo, merged, _expected(repo, "base", SUB)) == []
