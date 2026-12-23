@@ -92,6 +92,22 @@ class Repo:
         self._set_ref(f"{HEADS}/{self.current_branch()}", commit.id)
         return commit
 
+    def commit_merge(self, tree: str, other: str, message: str) -> Commit:
+        """Commit a stored tree with two parents, the current tip first, and advance the branch.
+
+        First parent first, so log() keeps following the branch that was
+        merged into.
+        """
+        head = self.head()
+        if head is None:
+            raise ValueError(f"branch {self.current_branch()} has no commits yet")
+        other = self.resolve(other)
+        if not self._path(tree, "json").exists() or self._read_json(tree)["type"] != "tree":
+            raise KeyError(f"no tree {tree}")
+        commit = self._write_commit(tree, [head, other], message)
+        self._set_ref(f"{HEADS}/{self.current_branch()}", commit.id)
+        return commit
+
     def _write_commit(self, tree: str, parents: list[str], message: str) -> Commit:
         data = model.commit_to_json(
             tree=tree,

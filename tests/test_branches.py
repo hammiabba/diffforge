@@ -1,4 +1,4 @@
-"""Branches (Phase 2): refs/heads/<name>, HEAD as a symbolic ref, log per branch, merge base."""
+"""Branches (Phase 2): refs/heads/<name>, HEAD as a symbolic ref, log per branch, merge base, merge commits."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -216,3 +216,26 @@ def test_merge_base_of_unrelated_histories_is_none(repo):
     a = repo.commit(FILES["cylinder"], "a")
     lone = repo._write_commit(a.tree, [], "second root")
     assert repo.merge_base(a.id, lone.id) is None
+
+
+# --- merge commits ------------------------------------------------------------
+
+
+def test_merge_commit_has_the_current_tip_as_first_parent(repo):
+    c = _fork(repo)
+    merged = repo.commit_merge(c["v1"].tree, "variant", "Merge variant into main")
+    assert merged.parents == (c["m2"].id, c["v1"].id)
+    assert _ref(repo, "main") == merged.id
+    assert _ref(repo, "variant") == c["v1"].id
+    # log follows first parents: the merge, then main's own history.
+    assert [x.message for x in repo.log()] == ["Merge variant into main", "m2", "m1", "base"]
+    assert repo.merge_base("main", "variant") == c["v1"].id
+
+
+def test_merge_commit_needs_a_stored_tree_and_a_known_commit(repo):
+    c = _fork(repo)
+    with pytest.raises(KeyError, match="no tree"):
+        repo.commit_merge("0" * 64, "variant", "bad tree")
+    with pytest.raises(ValueError, match="not a branch or commit id"):
+        repo.commit_merge(c["v1"].tree, "nope", "bad parent")
+    assert _ref(repo, "main") == c["m2"].id

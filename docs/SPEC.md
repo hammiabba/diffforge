@@ -450,6 +450,9 @@ interference check, the APS Viewer, FastAPI.
   (AssemblyNodes indexed by instance_id, children by id, every part_ref
   already stored) and returns its hash; writing a tree read back from
   the store gives the same hash and writes nothing new.
+  `commit_merge(tree, other, message)` commits a stored tree with
+  parents [current tip, other], in that order, and advances the current
+  branch, so `log()` still follows the branch merged into.
 
 ## Manifest schema (what a commit stores)
 
