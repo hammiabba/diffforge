@@ -189,6 +189,37 @@ def test_small_values_are_not_rounded_to_zero(leaf):
     assert "  pin: moved 0.0004 mm +X\n" in text
 
 
+
+def test_text_does_not_depend_on_record_order(leaf):
+    # Instance ids, and so the diff's record order, can differ between
+    # platforms for the same file.
+    before = [leaf(0, "mount_plate"), leaf(1, "bolt"), leaf(2, "base")]
+    after = [leaf(0, "plate"), leaf(1, "bolt_m5"), leaf(2, "base_block")]
+    records = [ChangeRecord("renamed", i, i, {"before": b.name, "after": a.name}) for i, (b, a) in enumerate(zip(before, after))]
+    text = render(records, before, after)
+    assert render(records[::-1], before, after) == text
+    renamed = text.split("Renamed\n")[1].splitlines()
+    assert renamed == ["  base_block: renamed from base", "  bolt_m5: renamed from bolt", "  plate: renamed from mount_plate"]
+
+
+def test_parts_with_the_same_name_keep_a_fixed_order(leaf):
+    # Four identical bolts, each moved a different distance: the name ties,
+    # so the full line decides, whatever order the records come in.
+    parts = [leaf(0, "plate"), *(leaf(i, "bolt_m5") for i in range(1, 5))]
+    records = [ChangeRecord("moved", i, i, _moved(float(i), (1.0, 0.0, 0.0), 0.0)) for i in range(1, 5)]
+    records.append(ChangeRecord("moved", 0, 0, _moved(9.0, (0.0, 1.0, 0.0), 0.0)))
+    text = render(records, parts, parts)
+    for shuffled in (records[::-1], records[2:] + records[:2], [records[3], records[0], records[4], records[2], records[1]]):
+        assert render(shuffled, parts, parts) == text
+    moved = text.split("Moved\n")[1].splitlines()
+    assert moved == [
+        "  bolt_m5 #1: moved 1.0 mm +X",
+        "  bolt_m5 #2: moved 2.0 mm +X",
+        "  bolt_m5 #3: moved 3.0 mm +X",
+        "  bolt_m5 #4: moved 4.0 mm +X",
+        "  plate: moved 9.0 mm +Y",
+    ]
+
 # --- snapshot of the spec's demo pair ---------------------------------------
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"

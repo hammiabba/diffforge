@@ -38,6 +38,8 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
     """
     names_before, names_after = _labels(before), _labels(after)
     leaves_before = {leaf.instance_id: leaf for leaf in before}
+    raw_before = {leaf.instance_id: leaf.name for leaf in before}
+    raw_after = {leaf.instance_id: leaf.name for leaf in after}
 
     lines = [_summary(changes, before, after)]
     if not changes:
@@ -46,14 +48,21 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
         records = [r for r in changes if r.kind == kind]
         if not records:
             continue
-        lines += ["", heading]
         if kind == "ambiguous":
-            lines += [f"  {line}" for line in _ambiguous(records, names_before, names_after)]
-            continue
-        for r in records:
-            # Removed parts exist only before; everything else is named as it is after.
-            name = names_before[r.before_ref] if kind == "removed" else names_after[r.after_ref]
-            lines.append(f"  {name}: {_describe(r, leaves_before, names_before)}")
+            section = _ambiguous(records, raw_before, names_before, names_after)
+        else:
+            section = []
+            for r in records:
+                # Removed parts exist only before; everything else is named as it is after.
+                if kind == "removed":
+                    raw, label = raw_before[r.before_ref], names_before[r.before_ref]
+                else:
+                    raw, label = raw_after[r.after_ref], names_after[r.after_ref]
+                section.append((raw, f"{label}: {_describe(r, leaves_before, names_before)}"))
+        # Record order follows instance ids, which come from node hashes and
+        # can differ between platforms; sort so the text does not. The full
+        # line breaks ties between parts with the same name.
+        lines += ["", heading, *(f"  {line}" for _, line in sorted(section))]
     return "\n".join(lines) + "\n"
 
 
@@ -151,14 +160,17 @@ def _material(m: dict, show_density: bool) -> str:
     return text
 
 
-def _ambiguous(records: list[ChangeRecord], names_before: dict[int, str], names_after: dict[int, str]) -> list[str]:
+def _ambiguous(
+    records: list[ChangeRecord], raw_before: dict[int, str], names_before: dict[int, str], names_after: dict[int, str]
+) -> list[tuple[str, str]]:
+    """(part name, line) per tie, named by its first candidate before."""
     # Records that share a candidate set describe one tie; print it once.
     groups = dict.fromkeys((tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])) for r in records)
     lines = []
     for cands_before, cands_after in groups:
         a = ", ".join(names_before[i] for i in cands_before)
         b = ", ".join(names_after[i] for i in cands_after)
-        lines.append(f"{a} -> {b}: cannot tell which is which; not reported as changed")
+        lines.append((raw_before[cands_before[0]], f"{a} -> {b}: cannot tell which is which; not reported as changed"))
     return lines
 
 

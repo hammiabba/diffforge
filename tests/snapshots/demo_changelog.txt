@@ -13,6 +13,6 @@ Geometry changed
   plate: geometry changed, volume -0.9% (-175.9 mm³), area +0.1% (+6.3 mm²), cylinder radius 3.0 -> 4.0 mm
 
 Renamed
-  plate: renamed from mount_plate
-  bolt_m5: renamed from bolt
   base_block: renamed from base
+  bolt_m5: renamed from bolt
+  plate: renamed from mount_plate
