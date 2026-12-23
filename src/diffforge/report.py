@@ -21,6 +21,7 @@ SECTIONS = [
     ("geometry_changed", "Geometry changed"),
     ("material_changed", "Material changed"),
     ("renamed", "Renamed"),
+    ("restructured", "Restructured"),
     ("ambiguous", "Ambiguous"),
 ]
 
@@ -50,6 +51,8 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
             continue
         if kind == "ambiguous":
             section = _ambiguous(records, raw_before, names_before, names_after)
+        elif kind == "restructured":
+            section = [_restructured(r, raw_after, names_after) for r in records]
         else:
             section = []
             for r in records:
@@ -73,6 +76,9 @@ def _summary(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf])
     for r in changes:
         if r.kind == "ambiguous":
             touched.update(r.detail["candidates_before"])
+        if r.kind == "restructured":
+            # The refs are the parent subassemblies; the parts are listed.
+            touched.update(r.detail["parts_before"])
     unchanged = sum(1 for leaf in before if leaf.instance_id not in touched)
 
     counts = Counter(r.kind for r in changes)
@@ -172,6 +178,20 @@ def _ambiguous(
         b = ", ".join(names_after[i] for i in cands_after)
         lines.append((raw_before[cands_before[0]], f"{a} -> {b}: cannot tell which is which; not reported as changed"))
     return lines
+
+
+def _restructured(r: ChangeRecord, raw_after: dict[int, str], names_after: dict[int, str]) -> tuple[str, str]:
+    """(first part name, line) for one regrouping."""
+    parts = sorted(r.detail["parts_after"], key=lambda i: names_after[i])
+    names = ", ".join(names_after[i] for i in parts)
+    old, new = _parent(r.detail["parent_before"]), _parent(r.detail["parent_after"])
+    return raw_after[parts[0]], f"{names}: regrouped from {old} into {new}"
+
+
+def _parent(name: str | None) -> str:
+    if name is None:
+        return "the top level"
+    return name if meaningful_name(name) else "an unnamed subassembly"
 
 
 def _labels(leaves: list[Leaf]) -> dict[int, str]:

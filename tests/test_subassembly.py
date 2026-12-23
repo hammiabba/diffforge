@@ -1,6 +1,7 @@
 """Subassembly roll-up (D4): fixtures, subassembly matching, moved roll-up, restructured."""
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,7 +10,10 @@ from fixtures.make_subassembly_cases import FILES, MOUNT, MOUNT_PARTS, ROOT
 from diffforge.diff import diff, hierarchy, match_subassemblies
 from diffforge.ingest import load_assembly
 from diffforge.match import leaves, match
+from diffforge.report import render
 from diffforge.store import Repo
+
+SNAPSHOTS = Path(__file__).parent / "snapshots"
 
 
 class FixedClock:
@@ -112,3 +116,13 @@ def test_grouping_a_flat_export_is_one_restructured_record(repo):
 def test_same_grouping_is_not_restructured(repo):
     a, b = _commits(repo, "base", "mount_and_bracket_moved")
     assert "restructured" not in _kinds(diff(repo, a, b))
+
+
+# --- changelog snapshots ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("before, after", [("base", "flattened")])
+def test_changelog_matches_snapshot(repo, before, after):
+    a, b = _commits(repo, before, after)
+    text = render(diff(repo, a, b), leaves(repo, a), leaves(repo, b))
+    assert text == (SNAPSHOTS / f"sub_{after}_changelog.txt").read_text()

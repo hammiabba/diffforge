@@ -1,0 +1,4 @@
+5 parts before, 5 after: 3 unchanged, 1 restructured
+
+Restructured
+  bracket, motor: regrouped from motor_mount into rig

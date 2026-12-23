@@ -326,6 +326,9 @@ calibration (D5), merge.
   after) grouping, not per leaf; refs are the two parents' instance
   ids. Leaves keep their world-coordinate match, so a pure hierarchy
   change gives no moved or geometry records.
+  The changelog prints one line per record ("bracket, motor: regrouped
+  from motor_mount into rig"), and the summary counts the regrouped
+  parts as touched, not unchanged.
 
 ## Manifest schema (what a commit stores)
 

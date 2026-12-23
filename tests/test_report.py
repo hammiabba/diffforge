@@ -220,6 +220,31 @@ def test_parts_with_the_same_name_keep_a_fixed_order(leaf):
         "  plate: moved 9.0 mm +Y",
     ]
 
+def _restructured(parts_before, parts_after, parent_before, parent_after):
+    detail = {
+        "parent_before": parent_before,
+        "parent_after": parent_after,
+        "parts_before": parts_before,
+        "parts_after": parts_after,
+    }
+    return ChangeRecord("restructured", 10, 20, detail)
+
+
+def test_restructured_lists_the_regrouped_parts_once(leaf):
+    parts = [leaf(0, "plate"), leaf(1, "motor"), leaf(2, "bracket")]
+    text = render([_restructured([1, 2], [1, 2], "motor_mount", "rig")], parts, parts)
+    assert text.splitlines()[0] == "3 parts before, 3 after: 1 unchanged, 1 restructured"
+    assert text.endswith("\nRestructured\n  bracket, motor: regrouped from motor_mount into rig\n")
+
+
+def test_restructured_names_the_top_level_and_unnamed_subassemblies(leaf):
+    parts = [leaf(0, "bracket"), leaf(1, "motor")]
+    records = [_restructured([0], [0], None, "mount"), _restructured([1], [1], "8", None)]
+    text = render(records, parts, parts)
+    assert "  bracket: regrouped from the top level into mount\n" in text
+    assert "  motor: regrouped from an unnamed subassembly into the top level\n" in text
+
+
 # --- snapshot of the spec's demo pair ---------------------------------------
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
