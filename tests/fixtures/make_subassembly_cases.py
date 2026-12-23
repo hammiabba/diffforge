@@ -1,0 +1,85 @@
+"""Generate STEP assemblies for the subassembly roll-up tests (D4).
+
+Run from the repo root:  PYTHONPATH=tests .venv/bin/python -m fixtures.make_subassembly_cases
+
+A plate with two bolts and a motor_mount subassembly (bracket + motor),
+turned about Z so that moves inside the mount are not along world axes.
+Each variant changes one thing. Outputs are committed; tests import the
+constants below, so expected changes come from the numbers that built
+the files.
+"""
+
+from pathlib import Path
+
+import cadquery as cq
+
+from fixtures.make_drive_plate import export
+
+HERE = Path(__file__).parent
+
+FILES = {
+    "base": HERE / "sub_base.step",
+    "mount_moved": HERE / "sub_mount_moved.step",
+    "mount_and_bracket_moved": HERE / "sub_mount_and_bracket_moved.step",
+    "bracket_moved": HERE / "sub_bracket_moved.step",
+    "flattened": HERE / "sub_flattened.step",
+}
+
+ROOT = "rig"
+MOUNT = "motor_mount"
+MOUNT_PARTS = ["bracket", "motor"]
+
+MOUNT_AT = (20, 0, 4)
+MOUNT_TURN_DEG = 30  # about Z
+MOUNT_MOVE = (0, 12, 0)  # world mm
+
+BRACKET_AT = (0, 0, 25)  # in the mount's frame
+BRACKET_MOVE = (3, 0, 0)  # in the mount's frame
+MOTOR_AT = (0, -5, 35)  # in the mount's frame, turned 90 deg about X
+
+BOLT_POSITIONS = {"bolt_1": (50, 30, -12), "bolt_2": (-50, -30, -12)}
+
+
+def _add(xs, ys):
+    return tuple(x + y for x, y in zip(xs, ys))
+
+
+def build(variant: str) -> cq.Assembly:
+    mount_at = _add(MOUNT_AT, MOUNT_MOVE) if variant in ("mount_moved", "mount_and_bracket_moved") else MOUNT_AT
+    bracket_at = _add(BRACKET_AT, BRACKET_MOVE) if variant in ("mount_and_bracket_moved", "bracket_moved") else BRACKET_AT
+
+    mount_loc = cq.Location(mount_at, (0, 0, 1), MOUNT_TURN_DEG)
+    bracket_loc = cq.Location(bracket_at)
+    motor_loc = cq.Location(MOTOR_AT, (1, 0, 0), 90)
+    bracket = cq.Workplane().box(40, 10, 50)
+    motor = cq.Workplane().circle(15).extrude(40)
+    steel = cq.Material("steel")
+
+    assembly = cq.Assembly(name=ROOT).add(cq.Workplane().box(120, 80, 8), name="base_plate")
+    bolt = cq.Workplane().circle(3).extrude(16).faces(">Z").workplane().circle(5).extrude(4)
+    for name, position in BOLT_POSITIONS.items():
+        assembly.add(bolt, name=name, loc=cq.Location(position))
+
+    if variant == "flattened":
+        # The same parts at the same world placements, with no subassembly:
+        # what another exporter might write for the base.
+        assembly.add(bracket, name="bracket", loc=mount_loc * bracket_loc)
+        assembly.add(motor, name="motor", loc=mount_loc * motor_loc, material=steel)
+    else:
+        mount = (
+            cq.Assembly(name=MOUNT)
+            .add(bracket, name="bracket", loc=bracket_loc)
+            .add(motor, name="motor", loc=motor_loc, material=steel)
+        )
+        assembly.add(mount, name=MOUNT, loc=mount_loc)
+    return assembly
+
+
+def main() -> None:
+    for variant, path in FILES.items():
+        export(build(variant), path, "MM")
+    print("wrote", ", ".join(p.name for p in FILES.values()))
+
+
+if __name__ == "__main__":
+    main()
