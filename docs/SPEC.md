@@ -291,6 +291,11 @@ calibration (D5), merge.
   working copy, so switching changes nothing but HEAD. A branch name is
   a plain file name: letters, digits, `.`, `_`, `-`, no slash, not
   starting with `.` or `-`.
+- **Revisions.** Anywhere a commit is named (`resolve`, `log`, the CLI),
+  a branch name or a unique commit id prefix is accepted. A branch name
+  wins over a commit prefix spelled the same way, as in Git.
+  `log(branch=None)` follows first parents from that tip (default: the
+  current branch), so after a merge it shows the branch merged into.
 
 ## Manifest schema (what a commit stores)
 

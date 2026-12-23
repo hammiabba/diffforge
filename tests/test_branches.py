@@ -128,3 +128,49 @@ def test_branch_names_may_contain_dots_and_dashes(repo):
     tip = repo.commit(FILES["cylinder"], "one")
     repo.branch("v1.2-thicker_bracket")
     assert _ref(repo, "v1.2-thicker_bracket") == tip.id
+
+
+# --- resolve and log per branch ---------------------------------------------
+
+
+def _fork(repo):
+    """main: base - m1 - m2, variant: base - v1. Returns the commits by name."""
+    commits = {"base": repo.commit(FILES["cylinder"], "base")}
+    repo.branch("variant")
+    commits["m1"] = repo.commit(FILES["l_bracket"], "m1")
+    commits["m2"] = repo.commit(FILES["l_bracket_mirror"], "m2")
+    repo.switch("variant")
+    commits["v1"] = repo.commit(FILES["l_bracket_rot45"], "v1")
+    repo.switch("main")
+    return commits
+
+
+def test_resolve_accepts_branch_names(repo):
+    c = _fork(repo)
+    assert repo.resolve("main") == c["m2"].id
+    assert repo.resolve("variant") == c["v1"].id
+    assert repo.resolve(c["m1"].id[:8]) == c["m1"].id
+
+
+def test_a_branch_name_wins_over_a_commit_prefix(repo):
+    c = _fork(repo)
+    prefix = c["m1"].id[:6]
+    repo.branch(prefix, at=c["base"].id)
+    assert repo.resolve(prefix) == c["base"].id
+
+
+def test_resolve_rejects_unknown_branch_names(repo):
+    _fork(repo)
+    with pytest.raises(ValueError, match="not a branch or commit id"):
+        repo.resolve("nope")
+
+
+def test_log_per_branch(repo):
+    c = _fork(repo)
+    messages = lambda commits: [x.message for x in commits]  # noqa: E731
+    assert messages(repo.log()) == ["m2", "m1", "base"]
+    assert messages(repo.log("main")) == ["m2", "m1", "base"]
+    assert messages(repo.log("variant")) == ["v1", "base"]
+    assert messages(repo.log(c["m1"].id[:8])) == ["m1", "base"]
+    repo.switch("variant")
+    assert messages(repo.log()) == ["v1", "base"]

@@ -198,12 +198,18 @@ class Repo:
             raise ValueError(f"{commit_id} is a {data['type']}, not a commit")
         return model.commit_from_json(commit_id, data)
 
-    def resolve(self, prefix: str) -> str:
-        """The full id of the one commit whose id starts with `prefix`."""
-        prefix = prefix.strip().lower()
+    def resolve(self, rev: str) -> str:
+        """The full commit id for a branch name or a unique commit id prefix.
+
+        A branch name wins over a commit prefix spelled the same way (a
+        branch called "cafe"), as in Git.
+        """
+        if BRANCH_NAME.fullmatch(rev) and (self.root / HEADS / rev).exists():
+            return (self.root / HEADS / rev).read_text().strip()
+        prefix = rev.strip().lower()
         # Ids are hex; checking that also keeps glob characters out of the pattern.
         if not prefix or any(c not in "0123456789abcdef" for c in prefix):
-            raise ValueError(f"not a commit id: {prefix!r}")
+            raise ValueError(f"not a branch or commit id: {rev!r}")
         found = [
             path.stem
             for path in self.objects.glob(f"{prefix}*.json")
@@ -215,10 +221,15 @@ class Repo:
             raise ValueError(f"commit prefix {prefix} is ambiguous: {', '.join(sorted(found))}")
         return found[0]
 
-    def log(self) -> list[Commit]:
-        """Commits on the current branch, newest first, following first parents."""
+    def log(self, branch: str | None = None) -> list[Commit]:
+        """Commits from a tip back to the root, newest first, following first parents.
+
+        The tip is `branch` (a branch name or commit id prefix), or the
+        current branch's tip. First parents only: on a merge commit, the
+        branch that was merged into.
+        """
         out = []
-        commit_id = self.head()
+        commit_id = self.head() if branch is None else self.resolve(branch)
         while commit_id:
             commit = self.read_commit(commit_id)
             out.append(commit)
