@@ -29,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
+from diffforge import descriptors as descriptor_module
+from diffforge import diff as diff_module
 from diffforge.descriptors import GEOMETRY_FIELDS, Descriptors, describe_with_frame
 from diffforge.ingest import load_assembly
 from diffforge.pose import rotation_deg
@@ -48,6 +50,15 @@ AXIS_DEPENDENT = {"obb_dims", "centroid"}
 # Pose of two exports of one part, after removing their known motion.
 # Only measured within a part.
 POSE_FIELDS = ["pose_translation_mm", "pose_rotation_deg"]
+
+# Proposed tolerance: this many times the largest noise seen, and never
+# below the floor. A suggestion printed in the report, never applied.
+PROPOSAL_FACTOR = 3.0
+REL_FLOOR = 1e-9
+ABS_FLOOR = 1e-7  # OCC's Precision::Confusion, in the field's own units
+# Fields judged on the absolute value: rotation has no relative form, and
+# the move tolerance it would inform (MOVE_TOL_MM) is in mm.
+ABSOLUTE_FIELDS = {"pose_translation_mm", "pose_rotation_deg"}
 
 # Column order of the CSV. Scripts read it by these names, so it only grows
 # at the end.
@@ -243,3 +254,131 @@ def _cell(value) -> str:
         # repr keeps every digit, so a value read back is the value measured.
         return "" if math.isnan(value) else repr(value)
     return str(value)
+
+
+@dataclass(frozen=True)
+class FieldSummary:
+    """Noise against different-part distance for one field.
+
+    Values are on the field's scale: relative, or absolute for
+    ABSOLUTE_FIELDS. noise_max_abs and proposed_abs give the absolute floor
+    a relative tolerance needs near zero (D5).
+    """
+
+    field: str
+    scale: str  # "rel" or "abs"
+    noise_n: int
+    noise_max: float
+    noise_p99: float
+    noise_max_abs: float
+    distance_n: int
+    distance_min: float  # NaN without different-part measurements
+    nearest: str  # the closest different-part pair, "" without
+    proposed: float
+    proposed_abs: float
+    flags: tuple[str, ...]
+
+    @property
+    def gap(self) -> float:
+        """distance_min / noise_max: how many times the noise fits under the distance."""
+        if self.distance_n == 0:
+            return math.nan
+        if self.noise_max == 0:
+            return math.inf if self.distance_min > 0 else math.nan
+        return self.distance_min / self.noise_max
+
+
+def summarize(measurements: list[Measurement]) -> list[FieldSummary]:
+    """One summary per field, in the order fields first appear."""
+    fields = list(dict.fromkeys(m.field for m in measurements))
+    return [_summarize_field(name, [m for m in measurements if m.field == name]) for name in fields]
+
+
+def _summarize_field(name: str, rows: list[Measurement]) -> FieldSummary:
+    scale = "abs" if name in ABSOLUTE_FIELDS else "rel"
+
+    def value(m: Measurement) -> float:
+        return m.abs_diff if scale == "abs" else m.rel_diff
+
+    noise = [m for m in rows if m.kind == SAME_PART and not math.isnan(value(m))]
+    distance = [m for m in rows if m.kind == DIFFERENT_PART and not math.isnan(value(m))]
+    noise_values = np.array([value(m) for m in noise])
+    noise_max = float(noise_values.max()) if noise else math.nan
+    # An observed value, not interpolated, so an infinite entry stays usable.
+    noise_p99 = float(np.percentile(noise_values, 99, method="inverted_cdf")) if noise else math.nan
+    noise_max_abs = max((m.abs_diff for m in noise), default=math.nan)
+
+    nearest_pair = min(distance, key=value, default=None)
+    distance_min = value(nearest_pair) if nearest_pair else math.nan
+    nearest = ""
+    if nearest_pair:
+        nearest = f"{nearest_pair.part_a}-{nearest_pair.source_a} vs {nearest_pair.part_b}-{nearest_pair.source_b}"
+
+    floor = ABS_FLOOR if scale == "abs" else REL_FLOOR
+    proposed = max(PROPOSAL_FACTOR * noise_max, floor) if noise else math.nan
+    proposed_abs = max(PROPOSAL_FACTOR * noise_max_abs, ABS_FLOOR) if noise else math.nan
+
+    flags = []
+    if not noise:
+        flags.append("no same-part measurements")
+    elif distance and noise_max >= distance_min:
+        flags.append("noise overlaps different-part distance")
+    elif distance and proposed >= distance_min:
+        flags.append("proposed tolerance reaches different-part distance")
+    if name == "handedness" and noise and noise_max > 0:
+        flags.append("exports of one part disagree on handedness")
+    return FieldSummary(
+        name, scale, len(noise), noise_max, noise_p99, noise_max_abs, len(distance), distance_min, nearest,
+        proposed, proposed_abs, tuple(flags),
+    )  # fmt: skip
+
+
+def render_report(measurements: list[Measurement], summaries: list[FieldSummary]) -> str:
+    def pairs(kind: str) -> int:
+        return len({(m.part_a, m.source_a, m.part_b, m.source_b) for m in measurements if m.kind == kind})
+
+    files = {(m.part_a, m.source_a) for m in measurements} | {(m.part_b, m.source_b) for m in measurements}
+    parts = {part for part, _ in files}
+    lines = [
+        f"Calibration: {len(files)} files, {len(parts)} parts, "
+        f"{pairs(SAME_PART)} same-part pairs, {pairs(DIFFERENT_PART)} different-part pairs.",
+        "Noise is the difference between exports of one part; distance is the closest two",
+        "different parts come. Values are relative unless the scale says abs.",
+        "",
+        f"{'field':<22}{'scale':<7}{'noise max':>11}{'noise p99':>11}{'dist min':>11}{'gap':>10}"
+        f"{'proposed':>11}{'abs floor':>11}",
+    ]
+    for s in summaries:
+        lines.append(
+            f"{s.field:<22}{s.scale:<7}{_num(s.noise_max):>11}{_num(s.noise_p99):>11}{_num(s.distance_min):>11}"
+            f"{_gap(s.gap):>10}{_num(s.proposed):>11}{_num(s.proposed_abs):>11}"
+        )
+    lines += ["", "Closest different parts:"]
+    lines += [f"  {s.field}: {s.nearest}" for s in summaries if s.nearest]
+    flagged = [s for s in summaries if s.flags]
+    lines += ["", "Flags:" if flagged else "Flags: none"]
+    lines += [f"  {s.field}: {flag}" for s in flagged for flag in s.flags]
+    lines += [
+        "",
+        f"Proposed = {PROPOSAL_FACTOR:g} x max noise, at least {REL_FLOOR:g} relative and {ABS_FLOOR:g} absolute.",
+        "Suggestions only: no threshold in the code is changed. In use now:",
+        f"  descriptors REL_TOL {descriptor_module.REL_TOL:g}, ABS_TOL {descriptor_module.ABS_TOL:g}; "
+        f"MOVE_TOL_MM {diff_module.MOVE_TOL_MM:g}; ROTATION_TOL_DEG {diff_module.ROTATION_TOL_DEG:g}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _num(value: float) -> str:
+    if math.isnan(value):
+        return "-"
+    if math.isinf(value):
+        return "inf"
+    return f"{value:.2e}"
+
+
+def _gap(value: float) -> str:
+    if math.isnan(value):
+        return "-"
+    if math.isinf(value):
+        return "inf"
+    return f"{value:.3g}x"

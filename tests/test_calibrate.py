@@ -17,7 +17,10 @@ from diffforge.calibrate import (
     load_samples,
     measure,
     parse_name,
+    Measurement,
     pose_difference,
+    render_report,
+    summarize,
     write_csv,
 )
 from diffforge.descriptors import GEOMETRY_FIELDS
@@ -160,3 +163,57 @@ def test_csv_round_trips_values_and_leaves_unmeasured_cells_empty(measurements, 
         else:
             assert float(row["abs_diff"]) == m.abs_diff
         assert (row["kind"], row["field"], row["part_a"], row["source_b"]) == (m.kind, m.field, m.part_a, m.source_b)
+
+
+def _fake(field: str, noise: list[float], distance: list[float]) -> list[Measurement]:
+    same = [Measurement(SAME_PART, field, "p", "x", "p", f"y{i}", v, v) for i, v in enumerate(noise)]
+    different = [Measurement(DIFFERENT_PART, field, "p", "x", "q", f"y{i}", v, v) for i, v in enumerate(distance)]
+    return same + different
+
+
+def test_built_in_noise_is_far_below_different_part_distance(measurements):
+    summaries = summarize(measurements)
+    with_distance = [s for s in summaries if s.distance_n]
+    assert {s.field for s in with_distance} == set(GEOMETRY_FIELDS) - {"handedness"}
+    for s in with_distance:
+        # Two orders of magnitude at least, on every field.
+        assert s.gap >= 100, (s.field, s.noise_max, s.distance_min)
+    assert not [s.flags for s in summaries if s.flags]
+
+
+def test_report_flags_a_noisy_field(measurements):
+    noisy = _fake("fake_noisy", noise=[0.01, 0.2, 0.5], distance=[0.1, 0.9])
+    summaries = summarize(measurements + noisy)
+    fake = next(s for s in summaries if s.field == "fake_noisy")
+    assert fake.noise_max == 0.5 and fake.distance_min == 0.1 and fake.gap == pytest.approx(0.2)
+    assert fake.flags == ("noise overlaps different-part distance",)
+    assert fake.nearest == "p-x vs q-y0"
+    report = render_report(measurements + noisy, summaries)
+    assert "fake_noisy: noise overlaps different-part distance" in report
+    # The real fields are not flagged by the fake one.
+    assert report.count("noise overlaps") == 1
+
+
+def test_flags_a_proposal_that_reaches_the_distance():
+    # Noise is below the distance, but 3x the noise is not.
+    (summary,) = summarize(_fake("tight", noise=[0.04], distance=[0.1]))
+    assert summary.proposed == pytest.approx(0.12)
+    assert summary.flags == ("proposed tolerance reaches different-part distance",)
+
+
+def test_proposal_is_floored():
+    (summary,) = summarize(_fake("quiet", noise=[0.0, 0.0], distance=[0.5]))
+    assert summary.proposed > 0 and summary.gap == float("inf")
+    assert not summary.flags
+
+
+def test_report_is_a_suggestion_and_names_the_constants_in_use(measurements):
+    report = render_report(measurements, summarize(measurements))
+    assert "Suggestions only: no threshold in the code is changed" in report
+    assert "REL_TOL" in report and "MOVE_TOL_MM" in report and "ROTATION_TOL_DEG" in report
+    assert report.startswith("Calibration: 30 files, 5 parts, 75 same-part pairs, 360 different-part pairs.")
+
+
+def test_flags_exports_that_disagree_on_handedness():
+    (summary,) = summarize(_fake("handedness", noise=[0.0, 1.0], distance=[]))
+    assert summary.flags == ("exports of one part disagree on handedness",)
