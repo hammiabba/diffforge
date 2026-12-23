@@ -24,6 +24,10 @@ FILES = {
     "bracket_moved": HERE / "sub_bracket_moved.step",
     "flattened": HERE / "sub_flattened.step",
     "wrapped": HERE / "sub_wrapped.step",
+    # Written last, so the files above keep their bytes (OCC numbers
+    # occurrences per process, in write order).
+    "mount_moved_other": HERE / "sub_mount_moved_other.step",
+    "mount_removed": HERE / "sub_mount_removed.step",
 }
 
 ROOT = "rig"
@@ -35,6 +39,7 @@ WRAPPER = "mount_carrier"
 MOUNT_AT = (20, 0, 4)
 MOUNT_TURN_DEG = 30  # about Z
 MOUNT_MOVE = (0, 12, 0)  # world mm
+MOUNT_MOVE_OTHER = (0, 0, 7)  # world mm, a different move of the same mount
 
 BRACKET_AT = (0, 0, 25)  # in the mount's frame
 BRACKET_MOVE = (3, 0, 0)  # in the mount's frame
@@ -49,6 +54,8 @@ def _add(xs, ys):
 
 def build(variant: str) -> cq.Assembly:
     mount_at = _add(MOUNT_AT, MOUNT_MOVE) if variant in ("mount_moved", "mount_and_bracket_moved") else MOUNT_AT
+    if variant == "mount_moved_other":
+        mount_at = _add(MOUNT_AT, MOUNT_MOVE_OTHER)
     bracket_at = _add(BRACKET_AT, BRACKET_MOVE) if variant in ("mount_and_bracket_moved", "bracket_moved") else BRACKET_AT
 
     mount_loc = cq.Location(mount_at, (0, 0, 1), MOUNT_TURN_DEG)
@@ -68,7 +75,7 @@ def build(variant: str) -> cq.Assembly:
         # what another exporter might write for the base.
         assembly.add(bracket, name="bracket", loc=mount_loc * bracket_loc)
         assembly.add(motor, name="motor", loc=mount_loc * motor_loc, material=steel)
-    else:
+    elif variant != "mount_removed":  # that variant drops the mount and both its parts
         mount = (
             cq.Assembly(name=MOUNT)
             .add(bracket, name="bracket", loc=bracket_loc)

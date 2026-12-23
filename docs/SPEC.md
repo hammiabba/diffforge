@@ -489,6 +489,17 @@ interference check, the APS Viewer, FastAPI.
     the reshaped part's placement;
   - names and materials come from the side that changed them.
   With any conflict, no tree is built.
+- **Subassemblies.** A rolled-up subassembly move (D4) applies at the
+  subassembly node, from the record's `motion` beyond the side's
+  reference, and its children follow. The same move on both sides
+  (every base part under it lands in the same place) applies once;
+  different moves conflict. A subassembly moved on one side whose parts
+  were all removed on the other is one delete/modify conflict on the
+  subassembly. A move of an enclosing subassembly is not a change to the
+  parts inside, so a part removed on one side whose subassembly moved on
+  the other is simply removed. A subassembly left with no children is
+  dropped. Subassembly names are not compared by the diff, so a renamed
+  subassembly keeps its base name (limitation).
 
 ## Manifest schema (what a commit stores)
 

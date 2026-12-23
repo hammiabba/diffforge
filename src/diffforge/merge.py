@@ -79,8 +79,6 @@ class _Side:
                 self.removed[r.before_ref] = r
             elif r.kind in ("ambiguous", "restructured", "added"):
                 raise NotImplementedError(f"merging {r.kind} records")
-            if r.kind == "moved" and "subassembly" in r.detail:
-                raise NotImplementedError("merging subassembly moves")
 
     def moved(self, n: int) -> ChangeRecord | None:
         return self.changes.get(n, {}).get("moved")
@@ -135,8 +133,11 @@ class _Merge:
         for node in self.base.tree.nodes:
             if node.part_ref is not None:
                 self._leaf(node.instance_id)
+            else:
+                self._subassembly(node.instance_id)
         if self.conflicts:
             return MergeOutcome((), (), tuple(self.conflicts))
+        self._prune()
         nodes, roots = self._freeze()
         return MergeOutcome(nodes, roots, ())
 
@@ -145,10 +146,9 @@ class _Merge:
     def _leaf(self, x: int) -> None:
         removed = [side for side in self.sides if x in side.removed]
         if removed:
-            changed = [side for side in self.sides if side not in removed and side.changes.get(x)]
-            if changed:
+            if any(side not in removed and side.changes.get(x) for side in self.sides):
                 # One branch deleted the part, the other edited it.
-                self._conflict("removed", x, lambda side: [side.removed[x]] if x in side.removed else side.changes[x].values())
+                self._conflict("removed", x, *(self._leaf_records(side, x) for side in self.sides))
             else:
                 self.dropped.add(x)
             return
@@ -160,10 +160,43 @@ class _Merge:
                 if self._same(kind, x, o, t):
                     chosen[kind] = self.ours
                 else:
-                    self._conflict(kind, x, lambda side, kind=kind: [side.changes[x][kind]])
+                    self._conflict(kind, x, [o], [t])
             elif o or t:
                 chosen[kind] = self.ours if o else self.theirs
         self._apply_leaf(x, chosen)
+
+    def _leaf_records(self, side: _Side, x: int) -> list[ChangeRecord]:
+        """What a side did to base part x: its removed record, or its attribute records."""
+        return [side.removed[x]] if x in side.removed else list(side.changes.get(x, {}).values())
+
+    # --- subassemblies ------------------------------------------------------
+
+    def _subassembly(self, s: int) -> None:
+        """A subassembly move applies at the subassembly node; its children follow it.
+
+        Names, materials and geometry are leaf attributes in the diff, so a
+        subassembly can only have moved.
+        """
+        o, t = self.ours.moved(s), self.theirs.moved(s)
+        parts = sorted(self.base.leaves_under[s])
+        removed_by = [side for side in self.sides if parts and all(x in side.removed for x in parts)]
+        if removed_by and (o or t):
+            # One branch removed the whole subassembly, the other moved it.
+            records = {
+                side: [side.removed[x] for x in parts] if side in removed_by else [side.moved(s)] for side in self.sides
+            }
+            self._conflict("removed", s, records[self.ours], records[self.theirs])
+            return
+        if o and t:
+            if not self._same_motion(self.ours.local_motion(s), self.theirs.local_motion(s), parts):
+                self._conflict("moved", s, [o], [t])
+                return
+        mover = self.ours if o else self.theirs if t else None
+        if mover is not None:
+            world = mover.local_motion(s) @ self.base.world[s]
+            self.drafts[s].transform = self._local(s, world)
+
+    # --- comparing values ---------------------------------------------------
 
     def _same(self, kind: str, x: int, o: ChangeRecord, t: ChangeRecord) -> bool:
         """Whether two records of one attribute of base instance x give the same result."""
@@ -217,15 +250,17 @@ class _Merge:
 
     # --- conflicts and output ---------------------------------------------
 
-    def _conflict(self, kind: str, n: int, records_of) -> None:
-        """Record a conflict on base node n; records_of(side) lists that side's records involved."""
-        ours = tuple(records_of(self.ours)) if self._involved(self.ours, n) else ()
-        theirs = tuple(records_of(self.theirs)) if self._involved(self.theirs, n) else ()
-        self.conflicts.append(Conflict(kind, n, ours, theirs))
+    def _conflict(self, kind: str, n: int, ours: list[ChangeRecord], theirs: list[ChangeRecord]) -> None:
+        self.conflicts.append(Conflict(kind, n, tuple(ours), tuple(theirs)))
 
-    @staticmethod
-    def _involved(side: _Side, n: int) -> bool:
-        return n in side.removed or bool(side.changes.get(n))
+    def _prune(self) -> None:
+        """Drop subassemblies left with no children, as both branches' trees would not have them."""
+        # Depth-first order puts children after their parent, so walking it
+        # backwards settles every child before its parent.
+        for node in reversed(self.base.tree.nodes):
+            draft = self.drafts[node.instance_id]
+            if node.part_ref is None and node.children and all(c in self.dropped for c in draft.children):
+                self.dropped.add(node.instance_id)
 
     def _freeze(self) -> tuple[tuple[AssemblyNode, ...], tuple[int, ...]]:
         """The drafts still in the tree, renumbered depth-first."""

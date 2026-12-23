@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fixtures.make_merge_cases import BRACKET_MOVE, FILES, VARIANTS
+from fixtures.make_subassembly_cases import FILES as SUB
+from fixtures.make_subassembly_cases import MOUNT
 
 from diffforge.diff import diff
 from diffforge.match import leaves
@@ -61,29 +63,29 @@ def test_each_variant_differs_from_the_base_by_exactly_its_changes(repo, variant
 # --- helpers --------------------------------------------------------------------
 
 
-def _fork(repo, ours: str, theirs: str) -> tuple[str, str, str]:
+def _fork(repo, ours: str, theirs: str, files=FILES) -> tuple[str, str, str]:
     """main: base - ours, branch theirs: base - theirs (fixture variants). Returns the three ids."""
-    base = repo.commit(FILES["base"], "base").id
+    base = repo.commit(files["base"], "base").id
     repo.branch("theirs")
-    ours_id = repo.commit(FILES[ours], ours).id
+    ours_id = repo.commit(files[ours], ours).id
     repo.switch("theirs")
-    theirs_id = repo.commit(FILES[theirs], theirs).id
+    theirs_id = repo.commit(files[theirs], theirs).id
     repo.switch("main")
     return base, ours_id, theirs_id
 
 
-def _expected(repo, variant: str) -> str:
+def _expected(repo, variant: str, files=FILES) -> str:
     """Commit a variant on a side branch off the base, as the result a merge should match."""
     repo.branch(f"expected_{variant}", at=repo.log()[-1].id)
     repo.switch(f"expected_{variant}")
-    commit_id = repo.commit(FILES[variant], f"expected {variant}").id
+    commit_id = repo.commit(files[variant], f"expected {variant}").id
     repo.switch("main")
     return commit_id
 
 
-def _merge_commit(repo, ours: str, theirs: str) -> tuple[str, str, str, str]:
+def _merge_commit(repo, ours: str, theirs: str, files=FILES) -> tuple[str, str, str, str]:
     """Fork, merge clean, commit the merged tree on main. Returns base, ours, theirs, merged ids."""
-    base, ours_id, theirs_id = _fork(repo, ours, theirs)
+    base, ours_id, theirs_id = _fork(repo, ours, theirs, files)
     outcome = three_way(repo, base, ours_id, theirs_id)
     assert outcome.conflicts == ()
     merged = repo.commit_merge(repo.write_tree(outcome.nodes, outcome.roots), theirs_id, "merge").id
@@ -140,3 +142,47 @@ def test_merging_the_same_changes_from_both_sides_gives_that_result(repo):
     assert outcome.conflicts == ()
     merged = repo.commit_merge(repo.write_tree(outcome.nodes, outcome.roots), ours_id, "merge").id
     assert diff(repo, ours_id, merged) == []
+
+
+# --- subassemblies --------------------------------------------------------------
+
+
+def _base_names(repo, commit_id) -> dict[int, str]:
+    """Name per instance id, subassemblies included."""
+    return {n.instance_id: n.name for n in repo.read_tree(repo.read_commit(commit_id).tree).nodes}
+
+
+@pytest.mark.parametrize("ours, theirs", [("mount_moved", "bracket_moved"), ("bracket_moved", "mount_moved")])
+def test_subassembly_moved_on_one_branch_and_a_part_inside_it_on_the_other(repo, ours, theirs):
+    # The bracket's move is relative to the mount, so it follows the
+    # mount's move from the other branch.
+    _, _, _, merged = _merge_commit(repo, ours, theirs, SUB)
+    assert diff(repo, merged, _expected(repo, "mount_and_bracket_moved", SUB)) == []
+
+
+def test_the_same_subassembly_move_on_both_branches_is_applied_once(repo):
+    _, _, _, merged = _merge_commit(repo, "mount_moved", "mount_and_bracket_moved", SUB)
+    assert diff(repo, merged, _expected(repo, "mount_and_bracket_moved", SUB)) == []
+
+
+def test_different_moves_of_one_subassembly_are_one_conflict(repo):
+    base, ours_id, theirs_id = _fork(repo, "mount_moved", "mount_moved_other", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "moved"
+    assert _base_names(repo, base)[conflict.base_ref] == MOUNT
+    assert all("subassembly" in r.detail for r in conflict.ours + conflict.theirs)
+
+
+def test_subassembly_removed_on_one_branch_and_moved_on_the_other_is_one_conflict(repo):
+    base, ours_id, theirs_id = _fork(repo, "mount_removed", "mount_moved", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "removed"
+    assert _base_names(repo, base)[conflict.base_ref] == MOUNT
+    assert sorted(r.kind for r in conflict.ours) == ["removed", "removed"]
+    assert [r.kind for r in conflict.theirs] == ["moved"]
+
+
+def test_a_subassembly_whose_parts_are_all_removed_is_dropped(repo):
+    _, _, _, merged = _merge_commit(repo, "mount_removed", "base", SUB)
+    assert MOUNT not in _base_names(repo, merged).values()
+    assert diff(repo, merged, _expected(repo, "mount_removed", SUB)) == []
