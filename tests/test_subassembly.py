@@ -1,9 +1,42 @@
 """Subassembly roll-up (D4): fixtures, subassembly matching, moved roll-up, restructured."""
 
+from datetime import datetime, timedelta, timezone
+
 import numpy as np
+import pytest
 from fixtures.make_subassembly_cases import FILES, MOUNT, MOUNT_PARTS, ROOT
 
+from diffforge.diff import diff, hierarchy, match_subassemblies
 from diffforge.ingest import load_assembly
+from diffforge.match import leaves, match
+from diffforge.store import Repo
+
+
+class FixedClock:
+    def __init__(self):
+        self.now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(seconds=1)
+        return self.now
+
+
+@pytest.fixture
+def repo(tmp_path) -> Repo:
+    return Repo.init(tmp_path, author="Test <test@example.com>", clock=FixedClock())
+
+
+def _commits(repo, before, after):
+    return repo.commit(FILES[before], before).id, repo.commit(FILES[after], after).id
+
+
+def _names(repo, commit_id) -> dict[int, str]:
+    """Name per instance id, subassemblies included."""
+    return {n.instance_id: n.name for n in repo.read_tree(repo.read_commit(commit_id).tree).nodes}
+
+
+def _kinds(records) -> list[str]:
+    return sorted(r.kind for r in records)
 
 
 def _world(path) -> dict[str, np.ndarray]:
@@ -28,3 +61,54 @@ def test_flattened_fixture_has_the_same_leaves_at_the_same_world_placements():
     assert grouped.keys() == flattened.keys()
     for name in grouped:
         np.testing.assert_allclose(flattened[name], grouped[name], atol=1e-9)
+
+
+# --- subassembly matching -----------------------------------------------------
+
+
+def _subassembly_matching(repo, a, b) -> dict[str, str]:
+    result = match(leaves(repo, a), leaves(repo, b))
+    pairs = {p.before: p.after for p in result.matched}
+    tree = lambda c: hierarchy(repo.read_tree(repo.read_commit(c).tree))  # noqa: E731
+    names_a, names_b = _names(repo, a), _names(repo, b)
+    return {names_a[x]: names_b[y] for x, y in match_subassemblies(tree(a), tree(b), pairs).items()}
+
+
+def test_subassemblies_match_by_their_leaves(repo):
+    a, b = _commits(repo, "base", "mount_and_bracket_moved")
+    assert _subassembly_matching(repo, a, b) == {ROOT: ROOT, MOUNT: MOUNT}
+
+
+def test_a_dissolved_subassembly_matches_nothing(repo):
+    # The mount's two parts are 2 of the flat root's 5: not a majority.
+    a, b = _commits(repo, "base", "flattened")
+    assert _subassembly_matching(repo, a, b) == {ROOT: ROOT}
+
+
+# --- restructured ---------------------------------------------------------------
+
+
+def test_flattened_export_is_one_restructured_record_and_nothing_else(repo):
+    a, b = _commits(repo, "base", "flattened")
+    records = diff(repo, a, b)
+    assert _kinds(records) == ["restructured"]
+    (record,) = records
+    names_a, names_b = _names(repo, a), _names(repo, b)
+    assert (names_a[record.before_ref], names_b[record.after_ref]) == (MOUNT, ROOT)
+    assert record.detail["parent_before"] == MOUNT
+    assert record.detail["parent_after"] == ROOT
+    assert sorted(names_a[i] for i in record.detail["parts_before"]) == MOUNT_PARTS
+    assert sorted(names_b[i] for i in record.detail["parts_after"]) == MOUNT_PARTS
+
+
+def test_grouping_a_flat_export_is_one_restructured_record(repo):
+    a, b = _commits(repo, "flattened", "base")
+    (record,) = diff(repo, a, b)
+    assert record.kind == "restructured"
+    assert (record.detail["parent_before"], record.detail["parent_after"]) == (ROOT, MOUNT)
+    assert sorted(_names(repo, b)[i] for i in record.detail["parts_after"]) == MOUNT_PARTS
+
+
+def test_same_grouping_is_not_restructured(repo):
+    a, b = _commits(repo, "base", "mount_and_bracket_moved")
+    assert "restructured" not in _kinds(diff(repo, a, b))

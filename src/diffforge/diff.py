@@ -2,19 +2,25 @@
 
 The matcher decides which instance is which; this module only says what
 changed about each matched pair. A part that moved and was reshaped gives
-two records, never one "modified" flag. No subassembly roll-up yet (D4
-roll-up is Phase 2), so a moved subassembly gives one record per part.
+two records, never one "modified" flag.
+
+Subassemblies (D4) are matched across commits by the leaves they hold,
+never by name, so a regrouped or flattened export still lines up. A
+matched leaf whose parent subassembly is not the partner of its old
+parent gives a restructured record, one per changed grouping.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from collections import defaultdict
+from dataclasses import dataclass
 
 import numpy as np
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, mismatches, unique_radii
-from diffforge.match import Leaf, leaves, match, meaningful_name
-from diffforge.model import ChangeRecord
+from diffforge.match import Leaf, leaves, match, meaningful_name, padded_assignment, world_transforms
+from diffforge.model import ChangeRecord, Tree
 from diffforge.pose import placement_rotation_deg, rotation_deg
 from diffforge.store import Repo
 
@@ -26,11 +32,20 @@ ROTATION_TOL_DEG = 1e-2
 # so they never decide "changed" on their own.
 WEAK_FIELDS = {"face_count", "edge_count"}
 
+# Two subassemblies are the same one when more than half of the matched
+# leaves either holds are shared (Jaccard overlap above this).
+MIN_SUBASSEMBLY_OVERLAP = 0.5
+
 
 def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
     before = {leaf.instance_id: leaf for leaf in leaves(repo, commit_a)}
     after = {leaf.instance_id: leaf for leaf in leaves(repo, commit_b)}
     result = match(list(before.values()), list(after.values()))
+    tree_a = hierarchy(repo.read_tree(repo.read_commit(commit_a).tree))
+    tree_b = hierarchy(repo.read_tree(repo.read_commit(commit_b).tree))
+    # Only trusted pairs: an ambiguous pick says nothing about grouping.
+    pairs = {p.before: p.after for p in result.matched}
+    subassemblies = match_subassemblies(tree_a, tree_b, pairs)
 
     records: list[ChangeRecord] = []
     for pair in result.matched:
@@ -45,6 +60,79 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
         records.append(ChangeRecord("ambiguous", pair.before, pair.after, detail))
     records += [ChangeRecord("removed", i, None, {"name": before[i].name}) for i in result.removed]
     records += [ChangeRecord("added", None, i, {"name": after[i].name}) for i in result.added]
+    records += _restructured(tree_a, tree_b, pairs, subassemblies)
+    return records
+
+
+@dataclass(frozen=True)
+class Hierarchy:
+    """The subassembly structure of one commit."""
+
+    tree: Tree
+    world: list[np.ndarray]  # world transform per instance_id
+    # Leaf instance_ids anywhere below each subassembly (roots included).
+    leaves_under: dict[int, frozenset[int]]
+
+    def name(self, instance_id: int | None) -> str | None:
+        return None if instance_id is None else self.tree.nodes[instance_id].name
+
+
+def hierarchy(tree: Tree) -> Hierarchy:
+    under: dict[int, set[int]] = {}
+    # Depth-first order puts children after their parent, so walking it
+    # backwards finishes every child before its parent.
+    for node in reversed(tree.nodes):
+        if node.part_ref is None:
+            under[node.instance_id] = set().union(
+                *({c} if tree.nodes[c].part_ref is not None else under[c] for c in node.children)
+            )
+    return Hierarchy(tree, world_transforms(tree), {k: frozenset(v) for k, v in under.items()})
+
+
+def match_subassemblies(a: Hierarchy, b: Hierarchy, pairs: dict[int, int]) -> dict[int, int]:
+    """{subassembly in A: subassembly in B}, matched by the matched leaves they hold.
+
+    Names are not used: exporters rename and regroup. Each side's
+    subassembly is reduced to its matched leaves, mapped into B's ids; the
+    cost of a pair is 1 - Jaccard overlap, and a padded assignment (as in
+    D1) keeps a pair only when the overlap is above MIN_SUBASSEMBLY_OVERLAP.
+    A subassembly with no matched leaves matches nothing.
+    """
+    matched_after = set(pairs.values())
+    held_a = {s: {pairs[x] for x in leaves if x in pairs} for s, leaves in sorted(a.leaves_under.items())}
+    held_b = {s: leaves & matched_after for s, leaves in sorted(b.leaves_under.items())}
+    held_a = {s: x for s, x in held_a.items() if x}
+    held_b = {s: x for s, x in held_b.items() if x}
+    if not held_a or not held_b:
+        return {}
+    ids_a, ids_b = list(held_a), list(held_b)
+    cost = np.array([[1.0 - len(held_a[s] & held_b[t]) / len(held_a[s] | held_b[t]) for t in ids_b] for s in ids_a])
+    return {ids_a[i]: ids_b[j] for i, j in padded_assignment(cost, 1.0 - MIN_SUBASSEMBLY_OVERLAP)}
+
+
+def _restructured(a: Hierarchy, b: Hierarchy, pairs: dict[int, int], subassemblies: dict[int, int]) -> list[ChangeRecord]:
+    """One record per (old parent, new parent) grouping that changed.
+
+    A matched leaf is regrouped when its parent in B is not the partner of
+    its parent in A: moved into another subassembly, out to the top level,
+    or its subassembly dissolved (flattened export) or newly created.
+    """
+    moved: dict[tuple[int | None, int | None], list[tuple[int, int]]] = defaultdict(list)
+    for x, y in pairs.items():
+        parent_a, parent_b = a.tree.nodes[x].parent, b.tree.nodes[y].parent
+        # A parentless leaf (a free shape) has no subassembly to compare.
+        partner = None if parent_a is None else subassemblies.get(parent_a, -1)
+        if partner != parent_b:
+            moved[(parent_a, parent_b)].append((x, y))
+    records = []
+    for (parent_a, parent_b), leaves in sorted(moved.items(), key=lambda item: item[1]):
+        detail = {
+            "parent_before": a.name(parent_a),
+            "parent_after": b.name(parent_b),
+            "parts_before": sorted(x for x, _ in leaves),
+            "parts_after": sorted(y for _, y in leaves),
+        }
+        records.append(ChangeRecord("restructured", parent_a, parent_b, detail))
     return records
 
 

@@ -69,7 +69,8 @@ class Tree:
 class ChangeRecord:
     """One changed attribute of one instance (D6); diff output, never stored."""
 
-    kind: str  # added | removed | moved | geometry_changed | renamed | material_changed | ambiguous
+    # added | removed | moved | geometry_changed | renamed | material_changed | restructured | ambiguous
+    kind: str
     before_ref: int | None  # instance_id in the first commit
     after_ref: int | None  # instance_id in the second commit
     detail: dict = field(default_factory=dict)

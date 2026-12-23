@@ -232,8 +232,8 @@ step ends with something runnable and a test.
      records, which are part B.
    - Part B, `diff(repo, commit_a, commit_b)`: one ChangeRecord per
      changed attribute of each matched pair, plus added and removed.
-     Tolerances are placeholders until calibration (D5). No subassembly
-     roll-up yet (D4 roll-up is Phase 2).
+     Tolerances are placeholders until calibration (D5). Subassembly
+     roll-up was added in Phase 2 part A (see that section).
      - moved: translation above MOVE_TOL_MM = 1e-3 or rotation above
        ROTATION_TOL_DEG = 1e-2. If the shape is unchanged, the
        canonical world poses are compared, ignoring rotations the
@@ -308,6 +308,24 @@ calibration (D5), merge.
   one; `diffforge branch <name>` creates one at the current tip;
   `diffforge switch <name>`; `log [rev]` and `diff <a> <b>` take branch
   names or commit id prefixes.
+- **Subassembly matching (D4).** Subassemblies (every node without a
+  part_ref, roots included) are matched across commits by the leaves
+  they hold, never by name. Each is reduced to the trusted matched
+  leaves anywhere below it (ambiguous picks don't count), mapped into
+  B's ids; pair cost is 1 - Jaccard overlap, solved with the D1 padded
+  assignment so a pair is kept only when the overlap is above
+  MIN_SUBASSEMBLY_OVERLAP = 0.5. A subassembly with no matched leaves
+  matches nothing.
+  - Limitation: a subassembly wrapped in a new single-child
+    subassembly holds the same leaves as its wrapper; the tie is broken
+    by assignment order, not reported.
+- **restructured.** A matched leaf is regrouped when its parent in B is
+  not the partner of its parent in A: moved into another subassembly,
+  out to the top level, or its subassembly dissolved or newly created
+  (flattened vs grouped exports). One record per (parent before, parent
+  after) grouping, not per leaf; refs are the two parents' instance
+  ids. Leaves keep their world-coordinate match, so a pure hierarchy
+  change gives no moved or geometry records.
 
 ## Manifest schema (what a commit stores)
 
@@ -381,6 +399,9 @@ ChangeRecord   (diff output; not stored in commits)
                   has_density}
                 ambiguous: {candidates_before, candidates_after}; the
                   refs are the matcher's untrusted pick
+                restructured: {parent_before, parent_after (names, null
+                  for a free shape), parts_before, parts_after (leaf
+                  instance ids)}; the refs are the parents' instance ids
 ```
 
 One part can produce several ChangeRecords (moved + geometry_changed).
