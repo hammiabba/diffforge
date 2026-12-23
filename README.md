@@ -24,14 +24,16 @@ the float noise, so a file hash cannot tell you whether a part changed.
 DiffForge rebuilds part identity from geometry: it fingerprints each part
 with geometric descriptors, matches parts across versions with a global
 assignment, and reports per-attribute changes (moved, geometry changed,
-material changed, renamed, added, removed, ambiguous). Branching and
-three-way merge are planned on top of that matching.
+material changed, renamed, restructured, added, removed, ambiguous).
+Commits live on branches, and three-way merge is planned on top of that
+matching.
 
 ## Status
 
 Phase 1 (MVP) works: STEP ingestion, descriptors, content-addressed
 commits, matching, per-attribute diff, a text changelog, and a minimal
-CLI. Branches and merge are not built yet.
+CLI. Phase 2 so far adds branches, a merge base for the coming merge, and
+subassembly roll-up in the diff. Merge is not built yet.
 
 ## Install
 
@@ -52,11 +54,17 @@ With the venv active (`source .venv/bin/activate`):
 ```bash
 diffforge init                          # repository in the current directory
 diffforge commit assembly.step -m "msg" # record a version
-diffforge log                           # commits, newest first
-diffforge diff <a> <b>                  # changelog from commit a to b
+diffforge log [rev]                     # commits, newest first
+diffforge diff <a> <b>                  # changelog from a to b
+diffforge branch                        # list branches, * marks the current one
+diffforge branch <name>                 # new branch at the current commit
+diffforge switch <name>                 # commit onto another branch from now on
 ```
 
-Commit ids can be given as unique prefixes. The commit author comes from
+Wherever a commit is named, a branch name or a unique commit id prefix
+works; a branch name wins if both fit. A new repository starts on `main`.
+Commits are made from STEP files, so `switch` changes only which branch
+the next commit goes on. The commit author comes from
 `git config user.name` and `user.email`.
 
 ## Demo
@@ -119,6 +127,14 @@ part instead of a forced "modified" pair. When a second choice costs
 almost the same as the pick, the pair is reported as ambiguous instead of
 trusted. Each matched pair is then compared attribute by attribute.
 
+Subassemblies are matched by the parts they hold, not by name. A
+subassembly whose parts all moved together is reported once
+("motor_mount (subassembly, 2 parts): moved 12.0 mm +Y"); a part that
+also moved inside it is reported relative to it ("bracket: moved 3.0 mm
++X relative to motor_mount", in the subassembly's axes). Parts whose
+parent subassembly changed, as when one exporter flattens what another
+groups, give one restructured line per regrouping and no moves.
+
 ## Limitations
 
 - Moves of reshaped parts use the definition frame. When a part's shape
@@ -131,8 +147,8 @@ trusted. Each matched pair is then compared attribute by attribute.
   ambiguity margin, and the descriptor tolerances were set while looking
   at the test fixtures. Passing tests are not evidence of accuracy;
   calibration against re-exports from other CAD kernels comes next.
-- Merge is not built yet, and neither are branches. There is one line of
-  history on main.
+- Merge is not built yet. Branches can be created, switched and logged,
+  and their merge base found, but not merged.
 - Tree hashes are only comparable within one machine. The same file can
   hash differently on another platform, because float results land on
   different sides of a quantization step. The diff and matcher are what
@@ -140,6 +156,9 @@ trusted. Each matched pair is then compared attribute by attribute.
 - No native CAD regeneration. The output is a changelog, and later a
   merged assembly manifest, never a regenerated native CAD file.
 - Cylinder radii are compared as sets of distinct values, not hole by
-  hole. A moved subassembly is reported once per part, not once for the
-  subassembly. Material changes show only when the STEP file carries
-  material data.
+  hole. Material changes show only when the STEP file carries material
+  data.
+- When a subassembly's parts moved differently, its own move is taken
+  from its exported placement, which another exporter may put elsewhere.
+  The changelog flags these moves. A subassembly wrapped in a new
+  single-child subassembly may not be reported as restructured.
