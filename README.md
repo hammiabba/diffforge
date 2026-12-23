@@ -32,8 +32,9 @@ matching.
 
 Phase 1 (MVP) works: STEP ingestion, descriptors, content-addressed
 commits, matching, per-attribute diff, a text changelog, and a minimal
-CLI. Phase 2 so far adds branches, a merge base for the coming merge, and
-subassembly roll-up in the diff. Merge is not built yet.
+CLI. Phase 2 so far adds branches, a merge base for the coming merge,
+subassembly roll-up in the diff, and a calibration harness that measures
+descriptor noise across exports. Merge is not built yet.
 
 ## Install
 
@@ -59,6 +60,7 @@ diffforge diff <a> <b>                  # changelog from a to b
 diffforge branch                        # list branches, * marks the current one
 diffforge branch <name>                 # new branch at the current commit
 diffforge switch <name>                 # commit onto another branch from now on
+diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
 ```
 
 Wherever a commit is named, a branch name or a unique commit id prefix
@@ -66,6 +68,19 @@ works; a branch name wins if both fit. A new repository starts on `main`.
 Commits are made from STEP files, so `switch` changes only which branch
 the next commit goes on. The commit author comes from
 `git config user.name` and `user.email`.
+
+`calibrate` needs no repository. It reads a folder of STEP files named
+`<part>-<source>.step` (for example `bracket-fusion.step` and
+`bracket-onshape.step`), where files with the same part are the same
+physical part from different exporters. It writes every measurement to a
+CSV and prints, per descriptor field, the noise between exports of one
+part, the distance between the closest different parts, the gap between
+them, and a suggested tolerance. It changes no threshold. A built-in set
+is in `tests/fixtures/calibration`:
+
+```bash
+diffforge calibrate tests/fixtures/calibration
+```
 
 ## Demo
 
@@ -145,8 +160,10 @@ groups, give one restructured line per regrouping and no moves.
   with "compared by definition frame".
 - Thresholds are placeholders until calibration. The matching cutoff, the
   ambiguity margin, and the descriptor tolerances were set while looking
-  at the test fixtures. Passing tests are not evidence of accuracy;
-  calibration against re-exports from other CAD kernels comes next.
+  at the test fixtures. Passing tests are not evidence of accuracy. The
+  calibration harness exists, but the built-in set is written and read
+  by OpenCascade only, so it measures OCC-only noise; thresholds will be
+  set from Fusion and Onshape re-exports.
 - Merge is not built yet. Branches can be created, switched and logged,
   and their merge base found, but not merged.
 - Tree hashes are only comparable within one machine. The same file can
