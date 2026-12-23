@@ -1,9 +1,10 @@
 """Generate the drive_plate test assembly as STEP, once in mm and once in inches.
 
-Run from the repo root:  .venv/bin/python tests/fixtures/make_drive_plate.py
+Run from the repo root:  PYTHONPATH=tests .venv/bin/python -m fixtures.make_drive_plate
 
-The STEP files are committed, so tests never depend on export being
-deterministic. Tests import PLACEMENTS, MATERIALS and expected_transform()
+The STEP files are committed. Rerunning this script reproduces them byte
+for byte (fixed header, fixed write order); tests/test_fixtures.py checks
+that. Tests import PLACEMENTS, MATERIALS and expected_transform()
 from here, so the ground truth comes from the same numbers that built the
 model.
 """
@@ -21,6 +22,8 @@ from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name
 from OCP.TDF import TDF_Label, TDF_LabelSequence
 from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+
+from fixtures.step_header import pin_header
 
 HERE = Path(__file__).parent
 MM_FILE = HERE / "drive_plate_mm.step"
@@ -137,7 +140,10 @@ def export(assembly: cq.Assembly, path: Path, unit: str, rename: dict[str, str] 
     writer.SetNameMode(True)
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
     Interface_Static.SetCVal_s("write.step.unit", unit)
-    if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(str(path)) != IFSelect_RetDone:
+    if not writer.Transfer(doc, STEPControl_AsIs):
+        raise RuntimeError(f"STEP transfer failed: {path}")
+    pin_header(writer.ChangeWriter().Model())
+    if writer.Write(str(path)) != IFSelect_RetDone:
         raise RuntimeError(f"STEP export failed: {path}")
 
 

@@ -1,13 +1,16 @@
 """Generate single-part STEP fixtures for the descriptor tests.
 
-Run from the repo root:  .venv/bin/python tests/fixtures/make_parts.py
+Run from the repo root:  PYTHONPATH=tests .venv/bin/python -m fixtures.make_parts
 
-Outputs are committed, so tests never depend on export being deterministic.
+Outputs are committed. Rerunning this script reproduces them byte for byte
+(fixed header, fixed write order); tests/test_fixtures.py checks that.
 """
 
 from pathlib import Path
 
 import cadquery as cq
+
+from fixtures.step_header import write_shape
 
 HERE = Path(__file__).parent
 
@@ -74,7 +77,7 @@ def main() -> None:
         "weak_chiral_block": weak_chiral_block(),
     }
     for name, shape in parts.items():
-        cq.exporters.export(shape, str(FILES[name]))
+        write_shape(shape, FILES[name])
     print("wrote", ", ".join(p.name for p in FILES.values()))
 
 
