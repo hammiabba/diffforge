@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, mismatches, unique_radii
-from diffforge.match import Leaf, leaves, match, meaningful_name, padded_assignment, world_transforms
+from diffforge.match import Leaf, MatchResult, leaves, match, meaningful_name, padded_assignment, world_transforms
 from diffforge.model import ChangeRecord, Tree
 from diffforge.pose import placement_rotation_deg, rotation_angle_deg, rotation_deg
 from diffforge.store import Repo
@@ -43,6 +43,23 @@ MIN_SUBASSEMBLY_OVERLAP = 0.5
 
 
 def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
+    return compare(repo, commit_a, commit_b).records
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """A diff's records and what they were derived from; merge works from all of it."""
+
+    records: list[ChangeRecord]
+    matching: MatchResult
+    before: dict[int, Leaf]  # leaves of A by instance_id
+    after: dict[int, Leaf]  # leaves of B by instance_id
+    tree_a: Hierarchy
+    tree_b: Hierarchy
+    subassemblies: SubassemblyMatch
+
+
+def compare(repo: Repo, commit_a: str, commit_b: str) -> Comparison:
     before = {leaf.instance_id: leaf for leaf in leaves(repo, commit_a)}
     after = {leaf.instance_id: leaf for leaf in leaves(repo, commit_b)}
     result = match(list(before.values()), list(after.values()))
@@ -51,8 +68,13 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
     # Only trusted pairs: an ambiguous pick says nothing about grouping.
     pairs = {p.before: p.after for p in result.matched}
     grouping = match_subassemblies(tree_a, tree_b, pairs)
-    subassemblies = grouping.pairs
+    records = _records(tree_a, tree_b, before, after, result, grouping)
+    return Comparison(records, result, before, after, tree_a, tree_b, grouping)
 
+
+def _records(tree_a, tree_b, before, after, result: MatchResult, grouping: SubassemblyMatch) -> list[ChangeRecord]:
+    pairs = {p.before: p.after for p in result.matched}
+    subassemblies = grouping.pairs
     differences = {p.before: _geometry_differences(before[p.before], after[p.after]) for p in result.matched}
     rollup = _MoveRollup(tree_a, tree_b, before, after, pairs, subassemblies, differences)
     records: list[ChangeRecord] = list(rollup.subassembly_records)

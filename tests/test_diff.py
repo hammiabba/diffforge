@@ -24,7 +24,7 @@ from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_parts import FILES
 
 from diffforge.descriptors import describe
-from diffforge.diff import diff
+from diffforge.diff import compare, diff
 from diffforge.ingest import load_assembly
 from diffforge.match import leaves
 from diffforge.store import Repo
@@ -205,3 +205,21 @@ def test_demo_pair_gives_exactly_the_ground_truth_changes(repo):
     assert moved.detail["distance_mm"] == pytest.approx(np.linalg.norm(DEMO_BOLT_MOVE))
     assert moved.detail["direction"] == pytest.approx(tuple(np.array(DEMO_BOLT_MOVE) / np.linalg.norm(DEMO_BOLT_MOVE)))
     assert moved.detail["basis"] == "canonical_pose"
+
+
+# --- compare: the records and what they came from ----------------------------
+
+
+def test_compare_returns_the_diff_records_with_their_matching(repo):
+    a = repo.commit(DIFF["demo_a"], "a")
+    b = repo.commit(DIFF["demo_b"], "b")
+    result = compare(repo, a.id, b.id)
+    assert result.records == diff(repo, a.id, b.id)
+    assert set(result.before) == {leaf.instance_id for leaf in leaves(repo, a.id)}
+    assert set(result.after) == {leaf.instance_id for leaf in leaves(repo, b.id)}
+    removed = [r.before_ref for r in result.records if r.kind == "removed"]
+    added = [r.after_ref for r in result.records if r.kind == "added"]
+    assert list(result.matching.removed) == removed
+    assert list(result.matching.added) == added
+    # Both roots hold the matched parts, so they pair up.
+    assert result.subassemblies.pairs == {result.tree_a.tree.roots[0]: result.tree_b.tree.roots[0]}
