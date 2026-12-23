@@ -296,6 +296,14 @@ calibration (D5), merge.
   wins over a commit prefix spelled the same way, as in Git.
   `log(branch=None)` follows first parents from that tip (default: the
   current branch), so after a merge it shows the branch merged into.
+- **Merge base.** `merge_base(a, b)` is the nearest common ancestor in
+  the commit DAG, walking all parents: the common ancestors that are not
+  an ancestor of another common ancestor. A commit is its own ancestor,
+  so on a linear history the older commit is the base. Unrelated
+  histories give None. A criss-cross history can have several nearest
+  ancestors; that raises instead of picking one, because a three-way
+  merge result would depend on the pick. Phase 3 decides how merge
+  handles it.
 
 ## Manifest schema (what a commit stores)
 

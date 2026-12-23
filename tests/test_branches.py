@@ -174,3 +174,45 @@ def test_log_per_branch(repo):
     assert messages(repo.log(c["m1"].id[:8])) == ["m1", "base"]
     repo.switch("variant")
     assert messages(repo.log()) == ["v1", "base"]
+
+
+# --- merge base -------------------------------------------------------------
+
+
+def test_merge_base_of_a_fork_is_the_fork_point(repo):
+    c = _fork(repo)
+    assert repo.merge_base("main", "variant") == c["base"].id
+    assert repo.merge_base("variant", "main") == c["base"].id
+    assert repo.merge_base(c["m1"].id, "variant") == c["base"].id
+
+
+def test_merge_base_on_a_linear_history_is_the_older_commit(repo):
+    c = _fork(repo)
+    assert repo.merge_base(c["m1"].id, c["m2"].id) == c["m1"].id
+    assert repo.merge_base(c["m2"].id, c["base"].id) == c["base"].id
+    assert repo.merge_base("main", "main") == c["m2"].id
+
+
+def test_merge_base_follows_second_parents(repo):
+    # Merge commits come in Phase 3; write one directly to check the walk.
+    c = _fork(repo)
+    merged = repo._write_commit(c["m2"].tree, [c["m2"].id, c["v1"].id], "merge variant")
+    repo.switch("variant")
+    v2 = repo.commit(FILES["cylinder"], "v2")
+    # variant's v1 is reachable from the merge through its second parent.
+    assert repo.merge_base(merged.id, v2.id) == c["v1"].id
+
+
+def test_merge_base_refuses_to_pick_between_criss_cross_bases(repo):
+    c = _fork(repo)
+    # Each branch merges the other's tip: m2 and v1 are both nearest.
+    x = repo._write_commit(c["m2"].tree, [c["m2"].id, c["v1"].id], "merge into main")
+    y = repo._write_commit(c["v1"].tree, [c["v1"].id, c["m2"].id], "merge into variant")
+    with pytest.raises(ValueError, match="several merge bases"):
+        repo.merge_base(x.id, y.id)
+
+
+def test_merge_base_of_unrelated_histories_is_none(repo):
+    a = repo.commit(FILES["cylinder"], "a")
+    lone = repo._write_commit(a.tree, [], "second root")
+    assert repo.merge_base(a.id, lone.id) is None

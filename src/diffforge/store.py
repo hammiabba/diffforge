@@ -236,6 +236,35 @@ class Repo:
             commit_id = commit.parents[0] if commit.parents else None
         return out
 
+    def merge_base(self, a: str, b: str) -> str | None:
+        """Nearest common ancestor of two commits (branch names or id prefixes).
+
+        A commit counts as its own ancestor, so on a linear history the
+        older commit is the base. None if the histories share nothing.
+        Two branches that merged into each other ("criss-cross") can have
+        several nearest common ancestors; that raises instead of picking
+        one, since merge results would depend on the pick.
+        """
+        common = self._ancestors([self.resolve(a)]) & self._ancestors([self.resolve(b)])
+        # A common ancestor is not nearest if it is an ancestor of another
+        # common ancestor, i.e. reachable from one of their parents.
+        parents = [p for c in common for p in self.read_commit(c).parents]
+        nearest = common - self._ancestors(parents)
+        if len(nearest) > 1:
+            raise ValueError(f"several merge bases: {', '.join(sorted(nearest))}")
+        return next(iter(nearest), None)
+
+    def _ancestors(self, starts: list[str]) -> set[str]:
+        """The given commits and every commit reachable from them through parents."""
+        seen: set[str] = set()
+        stack = list(starts)
+        while stack:
+            commit_id = stack.pop()
+            if commit_id not in seen:
+                seen.add(commit_id)
+                stack.extend(self.read_commit(commit_id).parents)
+        return seen
+
     def read_tree(self, tree: str) -> Tree:
         nodes: list[AssemblyNode] = []
 
