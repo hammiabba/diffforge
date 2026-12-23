@@ -188,7 +188,7 @@ def test_flattened_export_has_no_moved_or_geometry_records(repo):
 # --- changelog snapshots ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("before, after", [("base", "flattened")])
+@pytest.mark.parametrize("before, after", [("base", "flattened"), ("base", "mount_moved"), ("base", "mount_and_bracket_moved")])
 def test_changelog_matches_snapshot(repo, before, after):
     a, b = _commits(repo, before, after)
     text = render(diff(repo, a, b), leaves(repo, a), leaves(repo, b))

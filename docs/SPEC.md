@@ -360,6 +360,10 @@ calibration (D5), merge.
     and `relative_to` names the parent.
   - Limitation: when parts disagree, the subassembly's move rests on its
     exported placement, which another exporter may put elsewhere.
+  - The changelog prints "motor_mount (subassembly, 2 parts): moved
+    12.0 mm +Y" and "bracket: moved 3.0 mm +X relative to motor_mount";
+    a "subassembly_frame" move is flagged, and the subassembly's parts
+    count as touched in the summary.
 
 ## Manifest schema (what a commit stores)
 

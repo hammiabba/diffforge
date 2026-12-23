@@ -1,0 +1,5 @@
+5 parts before, 5 after: 3 unchanged, 2 moved
+
+Moved
+  bracket: moved 3.0 mm +X relative to motor_mount
+  motor_mount (subassembly, 2 parts): moved 12.0 mm +Y (by the subassembly's placement; its parts moved differently)

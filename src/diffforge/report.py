@@ -2,7 +2,9 @@
 
 One line per record, grouped by kind, with a summary line on top. Every
 number carries its unit. Matched parts are named as they are in the
-second commit; the renamed section gives the old names.
+second commit; the renamed section gives the old names. A subassembly
+move is one line for the subassembly, and a part that moved inside a
+moved subassembly says so ("relative to motor_mount").
 """
 
 from __future__ import annotations
@@ -57,7 +59,9 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
             section = []
             for r in records:
                 # Removed parts exist only before; everything else is named as it is after.
-                if kind == "removed":
+                if "subassembly" in r.detail:
+                    raw, label = _subassembly_label(r.detail["subassembly"])
+                elif kind == "removed":
                     raw, label = raw_before[r.before_ref], names_before[r.before_ref]
                 else:
                     raw, label = raw_after[r.after_ref], names_after[r.after_ref]
@@ -79,6 +83,8 @@ def _summary(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf])
         if r.kind == "restructured":
             # The refs are the parent subassemblies; the parts are listed.
             touched.update(r.detail["parts_before"])
+        if "subassembly" in r.detail:
+            touched.update(r.detail["subassembly"]["parts_before"])
     unchanged = sum(1 for leaf in before if leaf.instance_id not in touched)
 
     counts = Counter(r.kind for r in changes)
@@ -114,9 +120,19 @@ def _moved(detail: dict) -> str:
         text = f"moved {_number(detail['distance_mm'])} mm {_direction(detail['direction'])}"
         if turned:
             text += f", rotated {_number(rotation)} deg"
+    if detail.get("relative_to") is not None:
+        text += f" relative to {_parent(detail['relative_to']['name'])}"
     if detail["basis"] == "definition_frame":
         text += " (shape also changed; compared by definition frame)"
+    elif detail["basis"] == "subassembly_frame":
+        text += " (by the subassembly's placement; its parts moved differently)"
     return text
+
+
+def _subassembly_label(sub: dict) -> tuple[str, str]:
+    """(name, line label) for a subassembly record."""
+    name = sub["name"] if meaningful_name(sub["name"]) else "unnamed subassembly"
+    return sub["name"], f"{name} (subassembly, {_plural(len(sub['parts_after']), 'part')})"
 
 
 def _direction(direction: tuple[float, float, float]) -> str:

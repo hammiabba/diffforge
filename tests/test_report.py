@@ -245,6 +245,38 @@ def test_restructured_names_the_top_level_and_unnamed_subassemblies(leaf):
     assert "  motor: regrouped from an unnamed subassembly into the top level\n" in text
 
 
+def _subassembly_move(parts, name="motor_mount", basis="parts", relative_to=None):
+    detail = _moved(12.0, (0.0, 1.0, 0.0), 0.0, basis=basis)
+    detail["relative_to"] = relative_to
+    detail["subassembly"] = {"name": name, "parts_before": parts, "parts_after": parts}
+    return ChangeRecord("moved", 10, 10, detail)
+
+
+def test_subassembly_move_is_one_line_and_its_parts_are_not_unchanged(leaf):
+    parts = [leaf(0, "plate"), leaf(1, "bracket"), leaf(2, "motor")]
+    text = render([_subassembly_move([1, 2])], parts, parts)
+    assert text == (
+        "3 parts before, 3 after: 1 unchanged, 1 moved\n\nMoved\n  motor_mount (subassembly, 2 parts): moved 12.0 mm +Y\n"
+    )
+
+
+def test_subassembly_moved_by_its_placement_says_so(leaf):
+    parts = [leaf(0, "bracket"), leaf(1, "motor")]
+    text = render([_subassembly_move([0, 1], name="", basis="subassembly_frame")], parts, parts)
+    assert (
+        "  unnamed subassembly (subassembly, 2 parts): moved 12.0 mm +Y"
+        " (by the subassembly's placement; its parts moved differently)\n" in text
+    )
+
+
+def test_move_relative_to_a_subassembly_names_it(leaf):
+    parts = [leaf(0, "bracket"), leaf(1, "motor")]
+    child = _moved(3.0, (1.0, 0.0, 0.0), 0.0)
+    child["relative_to"] = {"before": 10, "after": 10, "name": "motor_mount"}
+    records = [_subassembly_move([0, 1], basis="subassembly_frame"), ChangeRecord("moved", 0, 0, child)]
+    assert "  bracket: moved 3.0 mm +X relative to motor_mount\n" in render(records, parts, parts)
+
+
 # --- snapshot of the spec's demo pair ---------------------------------------
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
