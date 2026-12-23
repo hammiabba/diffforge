@@ -73,6 +73,52 @@ class MergeOutcome:
     conflicts: tuple[Conflict, ...]
 
 
+@dataclass(frozen=True)
+class MergeResult:
+    # up_to_date | fast_forward | merged | conflicts
+    status: str
+    commit: str | None  # the current branch's tip afterwards; None with conflicts
+    base: str  # the merge base
+    conflicts: tuple[Conflict, ...] = ()
+
+
+def merge(repo: Repo, theirs: str) -> MergeResult:
+    """Merge `theirs` (a branch name or commit id prefix) into the current branch.
+
+    - theirs is already in the current branch's history: nothing to do;
+    - the current tip is in theirs' history: fast-forward to it;
+    - otherwise a three-way merge from the merge base. A clean merge is
+      committed with parents [current tip, theirs] and the message
+      "Merge <theirs> into <current branch>"; with conflicts nothing is
+      written and the conflicts are returned.
+
+    Refuses histories with no common ancestor, and criss-cross histories
+    with several nearest ones, since the result would depend on which
+    one is taken as the base.
+    """
+    ours_id = repo.head()
+    if ours_id is None:
+        raise ValueError(f"branch {repo.current_branch()} has no commits yet")
+    theirs_id = repo.resolve(theirs)
+    try:
+        base = repo.merge_base(ours_id, theirs_id)
+    except ValueError as error:
+        raise ValueError(f"cannot merge {theirs}: {error}; the result would depend on which is the base") from error
+    if base is None:
+        raise ValueError(f"cannot merge {theirs}: no common history with {repo.current_branch()}")
+    if base == theirs_id:
+        return MergeResult("up_to_date", ours_id, base)
+    if base == ours_id:
+        return MergeResult("fast_forward", repo.fast_forward(theirs_id), base)
+
+    outcome = three_way(repo, base, ours_id, theirs_id)
+    if outcome.conflicts:
+        return MergeResult("conflicts", None, base, outcome.conflicts)
+    tree = repo.write_tree(outcome.nodes, outcome.roots)
+    commit = repo.commit_merge(tree, theirs_id, f"Merge {theirs} into {repo.current_branch()}")
+    return MergeResult("merged", commit.id, base)
+
+
 def three_way(repo: Repo, base: str, ours: str, theirs: str) -> MergeOutcome:
     """Merge the changes base -> ours and base -> theirs (commit ids)."""
     return _Merge(_Side(compare(repo, base, ours)), _Side(compare(repo, base, theirs))).outcome()

@@ -10,7 +10,7 @@ from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, WRAPPER
 
 from diffforge.diff import diff
 from diffforge.match import leaves
-from diffforge.merge import three_way
+from diffforge.merge import merge, three_way
 from diffforge.store import Repo
 
 # The record each fixture change gives in a diff from the base: (kind, part name).
@@ -281,3 +281,85 @@ def test_a_subassembly_tie_is_a_conflict(repo):
     assert conflict.kind == "ambiguous"
     (record,) = conflict.ours
     assert [_base_names(repo, ours_id)[i] for i in record.detail["candidates_after"]] == [WRAPPER, MOUNT]
+
+
+# --- merge(): history cases and the merge commit -------------------------------
+
+
+def _objects(repo) -> set[str]:
+    return {p.name for p in repo.objects.iterdir()}
+
+
+def test_a_clean_merge_is_committed_with_ours_then_theirs_as_parents(repo):
+    base, ours_id, theirs_id = _fork(repo, "bracket_moved", "bracket_reshaped")
+    result = merge(repo, "theirs")
+    assert (result.status, result.base, result.conflicts) == ("merged", base, ())
+    commit = repo.read_commit(result.commit)
+    assert commit.parents == (ours_id, theirs_id)
+    assert commit.message == "Merge theirs into main"
+    assert repo.head() == result.commit
+    assert repo.resolve("theirs") == theirs_id
+    # log follows first parents: the merge, then main's own history.
+    assert [c.message for c in repo.log()] == ["Merge theirs into main", "bracket_moved", "base"]
+    assert diff(repo, result.commit, _expected(repo, "bracket_moved_reshaped")) == []
+
+
+def test_a_merge_with_conflicts_writes_nothing(repo):
+    _, ours_id, _ = _fork(repo, "bracket_moved", "bracket_moved_other")
+    objects = _objects(repo)
+    result = merge(repo, "theirs")
+    assert (result.status, result.commit) == ("conflicts", None)
+    assert [c.kind for c in result.conflicts] == ["moved"]
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects
+
+
+def test_merging_an_ancestor_is_already_up_to_date(repo):
+    base, ours_id, _ = _fork(repo, "bracket_moved", "bracket_reshaped")
+    repo.branch("old", at=base)
+    objects = _objects(repo)
+    result = merge(repo, "old")
+    assert (result.status, result.commit) == ("up_to_date", ours_id)
+    assert merge(repo, "main").status == "up_to_date"
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects
+
+
+def test_merging_a_descendant_fast_forwards(repo):
+    base, ours_id, _ = _fork(repo, "bracket_moved", "bracket_reshaped")
+    repo.branch("behind", at=base)
+    repo.switch("behind")
+    objects = _objects(repo)
+    result = merge(repo, "main")
+    assert (result.status, result.commit, result.base) == ("fast_forward", ours_id, base)
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects  # no merge commit
+
+
+def test_a_merge_with_two_nearest_bases_is_refused(repo):
+    _, ours_id, theirs_id = _fork(repo, "bracket_moved", "bracket_reshaped")
+    # Each branch merges the other's tip (criss-cross): ours and theirs are
+    # both nearest common ancestors of the two merges.
+    x = repo._write_commit(repo.read_commit(ours_id).tree, [ours_id, theirs_id], "x")
+    y = repo._write_commit(repo.read_commit(theirs_id).tree, [theirs_id, ours_id], "y")
+    repo.branch("x", at=x.id)
+    repo.branch("y", at=y.id)
+    repo.switch("x")
+    objects = _objects(repo)
+    with pytest.raises(ValueError, match="cannot merge y: several merge bases"):
+        merge(repo, "y")
+    assert repo.head() == x.id
+    assert _objects(repo) == objects
+
+
+def test_unrelated_histories_are_refused(repo):
+    base = repo.commit(FILES["base"], "base")
+    lone = repo._write_commit(base.tree, [], "second root")
+    repo.branch("lone", at=lone.id)
+    with pytest.raises(ValueError, match="no common history"):
+        merge(repo, "lone")
+
+
+def test_a_branch_with_no_commits_cannot_merge(repo):
+    with pytest.raises(ValueError, match="no commits"):
+        merge(repo, "main")

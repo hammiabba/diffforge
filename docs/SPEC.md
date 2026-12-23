@@ -302,8 +302,8 @@ calibration (D5), merge.
   so on a linear history the older commit is the base. Unrelated
   histories give None. A criss-cross history can have several nearest
   ancestors; that raises instead of picking one, because a three-way
-  merge result would depend on the pick. Phase 3 decides how merge
-  handles it.
+  merge result would depend on the pick. Merge refuses such histories
+  (Phase 3).
 - **CLI.** `diffforge branch` lists branches with `*` on the current
   one; `diffforge branch <name>` creates one at the current tip;
   `diffforge switch <name>`; `log [rev]` and `diff <a> <b>` take branch
@@ -521,6 +521,14 @@ interference check, the APS Viewer, FastAPI.
   merge, as is every addition it lists as a candidate. A restructured
   record on either side is a conflict (kind `restructured`) for the
   parts it regroups. Merging a one-sided restructure is later work.
+- **History.** `merge(repo, theirs)` merges a branch or commit into the
+  current branch. base = `merge_base(ours, theirs)`. Several nearest
+  bases (criss-cross) or none (unrelated histories): refused with a
+  message, nothing written. base = theirs: "already up to date". base =
+  ours: fast-forward, no merge commit. Otherwise three-way: a clean
+  merge writes the tree and a commit with parents [ours, theirs] and the
+  message "Merge <theirs> into <current branch>"; with conflicts nothing
+  is written (no tree, no commit) and the conflicts are returned.
 
 ## Manifest schema (what a commit stores)
 
