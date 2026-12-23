@@ -455,6 +455,12 @@ interference check, the APS Viewer, FastAPI.
   branch, so `log()` still follows the branch merged into.
   `fast_forward(rev)` moves the current branch to `rev` and refuses
   unless the current tip is an ancestor of it.
+- **Fixtures.** `tests/fixtures/make_merge_cases.py` builds a base and
+  variants, each the base with a set of named changes (bracket moved,
+  bracket reshaped, plate renamed, pin longer, pin material, washer
+  removed or moved, bolt added). The expected result of a clean merge is
+  itself a variant (the union of both branches' changes), so a merged
+  commit is checked by diffing it against that export: zero records.
 
 ## Manifest schema (what a commit stores)
 
