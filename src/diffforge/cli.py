@@ -1,7 +1,8 @@
-"""Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b>.
+"""Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b> | merge <branch>.
 
 These work on the repository in the current directory. Wherever a commit
 is named, a branch name or a unique commit id prefix is accepted.
+merge exits with 1 when there are conflicts, after printing them.
 
 diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
@@ -16,7 +17,8 @@ from pathlib import Path
 from diffforge import calibrate
 from diffforge.diff import diff
 from diffforge.match import leaves
-from diffforge.report import render
+from diffforge.merge import merge
+from diffforge.report import render, render_conflicts
 from diffforge.store import Repo
 
 
@@ -42,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     changes = commands.add_parser("diff", help="changelog between two commits")
     changes.add_argument("a", help="earlier commit: branch name, commit id or unique prefix")
     changes.add_argument("b", help="later commit: branch name, commit id or unique prefix")
+
+    merging = commands.add_parser("merge", help="merge a branch into the current one")
+    merging.add_argument("branch", help="branch name, commit id or unique prefix to merge")
 
     measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")
     measure.add_argument("dir", help="folder of STEP files named <part>-<source>.step")
@@ -105,6 +110,25 @@ def _diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _merge(args: argparse.Namespace) -> int:
+    repo = Repo(Path.cwd())
+    ours = repo.head()
+    result = merge(repo, args.branch)
+    if result.status == "up_to_date":
+        print("Already up to date.")
+    elif result.status == "fast_forward":
+        print(f"Fast-forward {repo.current_branch()} to {result.commit[:12]}")
+    elif result.status == "merged":
+        print(f"[{result.commit[:12]}] {repo.read_commit(result.commit).message}")
+    else:
+        base, theirs = result.base, repo.resolve(args.branch)
+        names = {n.instance_id: n.name for n in repo.read_tree(repo.read_commit(base).tree).nodes}
+        conflicts = list(result.conflicts)
+        print(render_conflicts(conflicts, leaves(repo, base), leaves(repo, ours), leaves(repo, theirs), names), end="")
+        return 1
+    return 0
+
+
 def _calibrate(args: argparse.Namespace) -> int:
     measurements = calibrate.measure(calibrate.load_samples(args.dir))
     calibrate.write_csv(measurements, args.csv)
@@ -120,6 +144,7 @@ COMMANDS = {
     "switch": _switch,
     "log": _log,
     "diff": _diff,
+    "merge": _merge,
     "calibrate": _calibrate,
 }
 

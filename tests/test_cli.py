@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fixtures.make_diff_cases import FILES as DIFF
+from fixtures.make_merge_cases import FILES as MERGE
 
 from diffforge.cli import main
 
@@ -179,6 +180,66 @@ def test_branch_errors_are_reported(workdir, capsys):
     code, _, err = _run(capsys, "switch", "nope")
     assert (code, err) == (1, "diffforge: no branch named nope\n")
     code, _, err = _run(capsys, "log", "nope")
+    assert (code, err) == (1, "diffforge: not a branch or commit id: 'nope'\n")
+
+
+# --- merge ----------------------------------------------------------------------
+
+
+def _fork(capsys, ours: str, theirs: str) -> None:
+    """main: base - ours, variant: base - theirs (merge fixture variants); main is current."""
+    _run(capsys, "init")
+    _run(capsys, "commit", str(MERGE["base"]), "-m", "base")
+    _run(capsys, "branch", "variant")
+    _run(capsys, "commit", str(MERGE[ours]), "-m", ours)
+    _run(capsys, "switch", "variant")
+    _run(capsys, "commit", str(MERGE[theirs]), "-m", theirs)
+    _run(capsys, "switch", "main")
+
+
+def test_merge_commits_a_clean_merge(workdir, capsys):
+    _fork(capsys, "bracket_moved", "bracket_reshaped")
+    code, out, _ = _run(capsys, "merge", "variant")
+    assert code == 0
+    assert out.startswith("[") and out.rstrip().endswith("] Merge variant into main")
+    assert _messages(_run(capsys, "log")[1]) == ["Merge variant into main", "bracket_moved", "base"]
+    code, out, _ = _run(capsys, "diff", "variant", "main")
+    assert "bracket: moved 5.0 mm +X" in out
+
+
+def test_merge_with_conflicts_prints_them_and_fails(workdir, capsys):
+    _fork(capsys, "bracket_moved", "bracket_moved_other")
+    code, out, _ = _run(capsys, "merge", "variant")
+    assert code == 1
+    assert out == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  bracket: moved differently on the two branches\n"
+        "    ours:   moved 5.0 mm +X\n"
+        "    theirs: moved 6.0 mm +Y\n"
+    )
+    assert _messages(_run(capsys, "log")[1]) == ["bracket_moved", "base"]
+
+
+def test_merge_up_to_date_and_fast_forward(workdir, capsys):
+    _fork(capsys, "bracket_moved", "bracket_reshaped")
+    _run(capsys, "merge", "variant")
+    code, out, _ = _run(capsys, "merge", "variant")
+    assert (code, out) == (0, "Already up to date.\n")
+
+    _run(capsys, "switch", "variant")
+    code, out, _ = _run(capsys, "merge", "main")
+    assert code == 0
+    assert out.startswith("Fast-forward variant to ")
+    assert _messages(_run(capsys, "log")[1])[0] == "Merge variant into main"
+
+
+def test_merge_errors_are_reported(workdir, capsys):
+    _run(capsys, "init")
+    code, _, err = _run(capsys, "merge", "main")
+    assert (code, err) == (1, "diffforge: branch main has no commits yet\n")
+    _run(capsys, "commit", str(MERGE["base"]), "-m", "base")
+    code, _, err = _run(capsys, "merge", "nope")
     assert (code, err) == (1, "diffforge: not a branch or commit id: 'nope'\n")
 
 

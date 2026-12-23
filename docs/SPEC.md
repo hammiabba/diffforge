@@ -536,6 +536,11 @@ interference check, the APS Viewer, FastAPI.
   "renamed to deck"), and for an addition how theirs' part differs from
   ours'. Blocks are sorted so the text does not depend on instance-id
   order.
+- **CLI.** `diffforge merge <branch>` merges a branch (or commit id
+  prefix) into the current branch and prints "Already up to date.",
+  "Fast-forward <branch> to <id>", or the merge commit as `commit`
+  does. With conflicts it prints the conflict report and exits 1; a
+  refused merge (criss-cross, unrelated) prints the reason and exits 1.
 
 ## Manifest schema (what a commit stores)
 
