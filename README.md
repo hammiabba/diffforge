@@ -133,6 +133,10 @@ trusted. Each matched pair is then compared attribute by attribute.
   calibration against re-exports from other CAD kernels comes next.
 - Merge is not built yet, and neither are branches. There is one line of
   history on main.
+- Tree hashes are only comparable within one machine. The same file can
+  hash differently on another platform, because float results land on
+  different sides of a quantization step. The diff and matcher are what
+  compare across machines.
 - No native CAD regeneration. The output is a changelog, and later a
   merged assembly manifest, never a regenerated native CAD file.
 - Cylinder radii are compared as sets of distinct values, not hole by

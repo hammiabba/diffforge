@@ -162,6 +162,13 @@ step ends with something runnable and a test.
      Tree hashes are an exact-match fast path within one repository,
      never evidence that two exports are the same; that question is the
      matcher's (step 5).
+   - Node and tree hashes can also differ across platforms for the same
+     file: float results from OCC and numpy can land on different sides
+     of a quantization step on another machine, which changes the node
+     hash, the root order, and so the depth-first instance ids. Tree
+     hashes are only comparable within one machine. Across machines the
+     diff and the matcher do the comparison, and nothing user-facing may
+     depend on instance-id order (the changelog sorts its lines).
    - Layout: `.diffforge/objects/<hash>.json|.brep`,
      `.diffforge/refs/heads/main`, `.diffforge/HEAD`. Author defaults to
      git config; the clock is injectable so tests are reproducible.
