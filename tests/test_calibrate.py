@@ -10,11 +10,13 @@ import pytest
 
 from diffforge.calibrate import (
     DIFFERENT_PART,
+    POSE_FIELDS,
     SAME_PART,
     field_difference,
     load_samples,
     measure,
     parse_name,
+    pose_difference,
 )
 from diffforge.descriptors import GEOMETRY_FIELDS
 from fixtures.make_calibration_set import HERE as BUILT_IN
@@ -78,6 +80,7 @@ def test_measures_every_field_of_every_pair(measurements):
     same = [m for m in measurements if m.kind == SAME_PART]
     different = [m for m in measurements if m.kind == DIFFERENT_PART]
     assert len([m for m in same if m.field in GEOMETRY_FIELDS]) == same_pairs * fields
+    assert len([m for m in same if m.field in POSE_FIELDS]) == same_pairs * len(POSE_FIELDS)
     # Handedness is not compared between different parts.
     assert len(different) == different_pairs * (fields - 1)
     assert all(m.part_a == m.part_b for m in same)
@@ -110,3 +113,26 @@ def test_radii_compare_as_sets(samples):
     absolute, relative, _ = field_difference("cylinder_radii", one, dataclasses.replace(d, cylinder_radii=(2.75, 4.0)))
     assert absolute == pytest.approx(0.7) and relative == pytest.approx(0.7 / 4.0)
     assert field_difference("cylinder_radii", one, none)[0] == float("inf")
+
+
+def test_pose_difference_removes_the_known_motion(measurements):
+    # The rotated and moved copies sit 150 mm and more from the reference;
+    # after their placements are removed only float noise is left.
+    rotated = [m for m in measurements if m.field == "pose_translation_mm" and "cadquery_rotated" in (m.source_a, m.source_b)]
+    assert len(rotated) == len(PARTS) * (len(SOURCES) - 1)
+    assert max(m.abs_diff for m in rotated) < 1e-6
+
+
+def test_pose_rotation_is_undefined_only_for_fully_tied_moments(measurements):
+    rotations = [m for m in measurements if m.field == "pose_rotation_deg"]
+    # Every part in the set has at least one defined axis.
+    assert all(not np.isnan(m.abs_diff) for m in rotations)
+    assert all(np.isnan(m.rel_diff) for m in rotations)
+
+
+def test_pose_difference_sees_an_unrecorded_move(samples):
+    a = next(s for s in samples if s.label == "bracket-cadquery")
+    b = next(s for s in samples if s.label == "bracket-cadquery_moved")
+    forgotten = dataclasses.replace(b, motion=np.eye(4))
+    (translation, _, _), (rotation, _, _) = pose_difference(a, forgotten)
+    assert translation > 100 and rotation > 90

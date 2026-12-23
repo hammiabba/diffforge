@@ -30,6 +30,7 @@ import numpy as np
 
 from diffforge.descriptors import GEOMETRY_FIELDS, Descriptors, describe_with_frame
 from diffforge.ingest import load_assembly
+from diffforge.pose import rotation_deg
 
 STEP_SUFFIXES = {".step", ".stp"}
 PLACEMENTS_FILE = "placements.json"
@@ -43,6 +44,9 @@ SAME_PART_ONLY = {"handedness"}
 # These depend on an arbitrary choice of axes when two principal moments
 # tie, so they are skipped for such parts, as the matcher does.
 AXIS_DEPENDENT = {"obb_dims", "centroid"}
+# Pose of two exports of one part, after removing their known motion.
+# Only measured within a part.
+POSE_FIELDS = ["pose_translation_mm", "pose_rotation_deg"]
 
 
 @dataclass(frozen=True)
@@ -149,7 +153,27 @@ def _measure_pair(kind: str, a: Sample, b: Sample) -> list[Measurement]:
             continue
         absolute, relative, note = field_difference(name, a.descriptors, b.descriptors)
         out.append(Measurement(kind, name, a.part, a.source, b.part, b.source, absolute, relative, note))
+    if kind == SAME_PART:
+        for name, (absolute, relative, note) in zip(POSE_FIELDS, pose_difference(a, b)):
+            out.append(Measurement(kind, name, a.part, a.source, b.part, b.source, absolute, relative, note))
     return out
+
+
+def pose_difference(a: Sample, b: Sample) -> list[tuple[float, float, str]]:
+    """Translation and rotation between two poses of one part, after the known motions.
+
+    a's pose is carried by b's motion relative to a's, so for a perfect
+    export it lands exactly on b's pose. Translation is in mm, and relative
+    to the part's largest OBB dim. Rotation is in degrees, ignoring
+    rotations a's symmetry hides (as the diff does); it has no relative
+    form and is NaN when the part's orientation is undefined.
+    """
+    expected = b.motion @ np.linalg.inv(a.motion) @ a.pose
+    translation = float(np.linalg.norm(b.pose[:3, 3] - expected[:3, 3]))
+    size = max(max(a.descriptors.obb_dims), max(b.descriptors.obb_dims))
+    rotation = rotation_deg(expected, b.pose, a.descriptors)
+    rotation_entry = (math.nan, math.nan, "orientation undefined") if rotation is None else (rotation, math.nan, "")
+    return [(translation, translation / size, ""), rotation_entry]
 
 
 def field_difference(name: str, a: Descriptors, b: Descriptors) -> tuple[float, float, str]:
