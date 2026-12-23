@@ -15,6 +15,12 @@ from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TCollection import TCollection_HAsciiString
 
+# Platform the committed fixtures were written on, as "<system> <machine>".
+# Rerunning a generator there reproduces the files byte for byte. Elsewhere
+# the C math library can round sin, cos and boolean results differently in
+# the last bit, which shows as values like 2.8E-17 instead of 0.
+GENERATED_ON = "Darwin arm64"
+
 TIMESTAMP = "2026-01-01T00:00:00"
 AUTHOR = "diffforge fixtures"
 ORGANIZATION = "diffforge"
