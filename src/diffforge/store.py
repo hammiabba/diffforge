@@ -24,7 +24,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -85,9 +85,7 @@ class Repo:
     def commit_assembly(self, assembly: Assembly, message: str) -> Commit:
         # Identical instances share one definition; describe it once.
         parts_by_definition: dict[str, tuple[str, list[float]]] = {}
-        root_hashes = [self._write_node(assembly, i, parts_by_definition) for i in assembly.roots]
-        tree = model.tree_hash(root_hashes)
-        self._write_json(tree, model.tree_to_json(root_hashes))
+        tree = self._write_tree_object([self._write_node(assembly, i, parts_by_definition) for i in assembly.roots])
 
         head = self.head()
         commit = self._write_commit(tree, [head] if head else [], message)
@@ -118,10 +116,38 @@ class Repo:
             part_ref, frame = parts_by_definition[instance.definition]
 
         transform = instance.transform.tolist()
-        node = (part_ref, instance.name, transform, instance.material, instance.has_density, frame, children)
+        return self._write_node_object(part_ref, instance.name, transform, instance.material, instance.has_density, frame, children)
+
+    def write_tree(self, nodes: Sequence[AssemblyNode], roots: Sequence[int]) -> str:
+        """Store a tree built in memory and return its hash.
+
+        `nodes` is indexed by instance_id and children refer to those ids;
+        ids need not be depth-first. Every part_ref must name a stored
+        PartRecord. This is how a merge records a tree that no STEP file
+        produced.
+        """
+
+        def write(instance_id: int) -> str:
+            node = nodes[instance_id]
+            if node.part_ref is not None and not self._path(node.part_ref, "json").exists():
+                raise KeyError(f"no part record {node.part_ref}")
+            children = [write(c) for c in node.children]
+            return self._write_node_object(
+                node.part_ref, node.name, node.transform, node.material, node.has_density, node.frame, children
+            )
+
+        return self._write_tree_object([write(r) for r in roots])
+
+    def _write_node_object(self, part_ref, name, transform, material, has_density, frame, child_hashes) -> str:
+        node = (part_ref, name, transform, material, has_density, frame, child_hashes)
         address = model.node_hash(*node)
         self._write_json(address, model.node_to_json(*node))
         return address
+
+    def _write_tree_object(self, root_hashes: list[str]) -> str:
+        tree = model.tree_hash(root_hashes)
+        self._write_json(tree, model.tree_to_json(root_hashes))
+        return tree
 
     def _store_part(self, instance: Instance, descriptors: Descriptors) -> str:
         """Return the fingerprint_id of an existing matching PartRecord, or write a new one."""

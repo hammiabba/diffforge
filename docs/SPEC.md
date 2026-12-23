@@ -440,6 +440,17 @@ a later part, from real Fusion and Onshape exports.
   inertia tie (EIGEN_GAP_TOL), so the shaft is `inertia_degenerate` like
   the pulley and washer, and its box and centroid are not compared.
 
+## Phase 3, part A: three-way merge
+
+Merges another branch into the current one at the attribute level (D6).
+Not in part A: one-sided restructures (they conflict, see below), the
+interference check, the APS Viewer, FastAPI.
+
+- **Store.** `write_tree(nodes, roots)` stores a tree built in memory
+  (AssemblyNodes indexed by instance_id, children by id, every part_ref
+  already stored) and returns its hash; writing a tree read back from
+  the store gives the same hash and writes nothing new.
+
 ## Manifest schema (what a commit stores)
 
 ```

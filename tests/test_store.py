@@ -128,6 +128,38 @@ def test_changed_transform_changes_the_tree_hash(repo):
     assert second.tree != first.tree
 
 
+def test_write_tree_of_a_read_tree_gives_the_same_hash(repo):
+    commit = repo.commit(MM_FILE, "drive plate")
+    tree = repo.read_tree(commit.tree)
+    objects = _objects(repo)
+    assert repo.write_tree(tree.nodes, tree.roots) == commit.tree
+    assert _objects(repo) == objects  # every object already existed
+
+
+def test_write_tree_stores_a_changed_tree_that_reads_back(repo):
+    tree = repo.read_tree(repo.commit(MM_FILE, "drive plate").tree)
+    (bolt,) = [n for n in tree.nodes if n.name == "bolt_1"]
+    moved = [list(row) for row in bolt.transform]
+    moved[0][3] += 5.0
+    nodes = list(tree.nodes)
+    nodes[bolt.instance_id] = dataclasses.replace(bolt, transform=tuple(tuple(row) for row in moved))
+
+    written = repo.write_tree(nodes, tree.roots)
+    assert written != tree.hash
+    (read_back,) = [n for n in repo.read_tree(written).nodes if n.name == "bolt_1"]
+    assert read_back.transform == tuple(tuple(row) for row in moved)
+    assert read_back.part_ref == bolt.part_ref
+
+
+def test_write_tree_refuses_an_unknown_part_ref(repo):
+    tree = repo.read_tree(repo.commit(MM_FILE, "drive plate").tree)
+    leaf = next(n for n in tree.nodes if n.part_ref is not None)
+    nodes = list(tree.nodes)
+    nodes[leaf.instance_id] = dataclasses.replace(leaf, part_ref="0" * 64)
+    with pytest.raises(KeyError, match="no part record"):
+        repo.write_tree(nodes, tree.roots)
+
+
 def test_stored_brep_reloads_with_same_volume(repo):
     repo.commit(MM_FILE, "drive plate")
     for record in repo.parts():
