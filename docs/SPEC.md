@@ -453,6 +453,8 @@ interference check, the APS Viewer, FastAPI.
   `commit_merge(tree, other, message)` commits a stored tree with
   parents [current tip, other], in that order, and advances the current
   branch, so `log()` still follows the branch merged into.
+  `fast_forward(rev)` moves the current branch to `rev` and refuses
+  unless the current tip is an ancestor of it.
 
 ## Manifest schema (what a commit stores)
 

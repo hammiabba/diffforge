@@ -108,6 +108,19 @@ class Repo:
         self._set_ref(f"{HEADS}/{self.current_branch()}", commit.id)
         return commit
 
+    def fast_forward(self, rev: str) -> str:
+        """Move the current branch forward to `rev` and return its commit id.
+
+        Refused unless the current tip is an ancestor of `rev`, so no
+        commit on the branch is ever dropped.
+        """
+        target = self.resolve(rev)
+        head = self.head()
+        if head is None or head not in self._ancestors([target]):
+            raise ValueError(f"cannot fast-forward {self.current_branch()} to {rev}: its tip is not an ancestor")
+        self._set_ref(f"{HEADS}/{self.current_branch()}", target)
+        return target
+
     def _write_commit(self, tree: str, parents: list[str], message: str) -> Commit:
         data = model.commit_to_json(
             tree=tree,

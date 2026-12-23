@@ -239,3 +239,21 @@ def test_merge_commit_needs_a_stored_tree_and_a_known_commit(repo):
     with pytest.raises(ValueError, match="not a branch or commit id"):
         repo.commit_merge(c["v1"].tree, "nope", "bad parent")
     assert _ref(repo, "main") == c["m2"].id
+
+
+def test_fast_forward_moves_the_branch_to_a_descendant(repo):
+    c = _fork(repo)
+    repo.branch("behind", at=c["base"].id)
+    repo.switch("behind")
+    assert repo.fast_forward("main") == c["m2"].id
+    assert _ref(repo, "behind") == c["m2"].id
+    assert _ref(repo, "main") == c["m2"].id
+
+
+def test_fast_forward_refuses_a_commit_that_is_not_a_descendant(repo):
+    c = _fork(repo)
+    with pytest.raises(ValueError, match="cannot fast-forward"):
+        repo.fast_forward("variant")  # diverged
+    with pytest.raises(ValueError, match="cannot fast-forward"):
+        repo.fast_forward(c["m1"].id)  # behind
+    assert _ref(repo, "main") == c["m2"].id
