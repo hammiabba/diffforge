@@ -15,6 +15,11 @@ Parts added on both branches are matched against each other with the
 same matcher (D6): a match with no differences is added once, a match
 that differs is a conflict, and unmatched additions are all added.
 
+What cannot be identified cannot be merged: an ambiguous record on
+either side is a conflict for every instance it lists, and so is a
+restructured record for the parts it regroups (one-sided restructures
+are not merged yet).
+
 The merged tree starts as a copy of the base. A change is applied as a
 new local transform (relative to the parent, mm), so that a part moved on
 one branch keeps following its subassembly if the other branch moves it.
@@ -46,9 +51,12 @@ class Conflict:
     """One thing the two branches disagree on. No merge commit is written while any exist."""
 
     # An attribute from ATTRIBUTES; "removed": removed on one side,
-    # changed on the other; "added": added on both sides, differently.
+    # changed on the other; "added": added on both sides, differently;
+    # "ambiguous" or "restructured": a record of that kind on one side.
     kind: str
-    base_ref: int | None  # instance_id in the base; None for an addition
+    # instance_id in the base (for restructured, the old parent's); None for
+    # an addition, or a part regrouped from the top level.
+    base_ref: int | None
     ours: tuple[ChangeRecord, ...] = ()  # records of diff(base, ours) involved
     theirs: tuple[ChangeRecord, ...] = ()  # and of diff(base, theirs)
     # For "added": how theirs' part differs from ours' (refs: ours' and
@@ -83,6 +91,11 @@ class _Side:
         self.changes: dict[int, dict[str, ChangeRecord]] = defaultdict(dict)
         self.removed: dict[int, ChangeRecord] = {}
         self.added: dict[int, ChangeRecord] = {}  # by this side's instance_id
+        # Ambiguous and restructured records, grouped: records that list
+        # the same candidates describe one tie.
+        self.unidentified: dict[tuple, list[ChangeRecord]] = defaultdict(list)
+        self.blocked: set[int] = set()  # base instances those records touch
+        self.blocked_after: set[int] = set()  # and this side's instances
         for r in comparison.records:
             if r.kind in ATTRIBUTES:
                 self.changes[r.before_ref][r.kind] = r
@@ -90,8 +103,20 @@ class _Side:
                 self.removed[r.before_ref] = r
             elif r.kind == "added":
                 self.added[r.after_ref] = r
-            elif r.kind in ("ambiguous", "restructured"):
-                raise NotImplementedError(f"merging {r.kind} records")
+            elif r.kind == "ambiguous":
+                before, after = r.detail["candidates_before"], r.detail["candidates_after"]
+                self.unidentified[("ambiguous", tuple(before), tuple(after))].append(r)
+                self.blocked.update(before)
+                self.blocked_after.update(after)
+                if "subassembly" in r.detail:
+                    # A subassembly tie: the parts it holds are matched, but
+                    # not which subassembly holds them.
+                    self.blocked.update(r.detail["subassembly"]["parts_before"])
+                    self.blocked_after.update(r.detail["subassembly"]["parts_after"])
+            elif r.kind == "restructured":
+                self.unidentified[("restructured", r.before_ref, r.after_ref)].append(r)
+                self.blocked.update(r.detail["parts_before"])
+                self.blocked_after.update(r.detail["parts_after"])
 
     def moved(self, n: int) -> ChangeRecord | None:
         return self.changes.get(n, {}).get("moved")
@@ -175,7 +200,14 @@ class _Merge:
         self.created: dict[tuple[str, int], int] = {}
 
     def outcome(self) -> MergeOutcome:
+        for side in self.sides:
+            for (kind, *_), records in side.unidentified.items():
+                ours, theirs = (records, []) if side is self.ours else ([], records)
+                self._conflict(kind, records[0].before_ref, ours, theirs)
+        blocked = self.ours.blocked | self.theirs.blocked
         for node in self.base.tree.nodes:
+            if node.instance_id in blocked:
+                continue  # already a conflict
             if node.part_ref is not None:
                 self._leaf(node.instance_id)
             else:
@@ -297,8 +329,10 @@ class _Merge:
     # --- additions ----------------------------------------------------------
 
     def _additions(self) -> None:
-        ours = {y: self.ours.in_base_terms(y) for y in sorted(self.ours.added)}
-        theirs = {y: self.theirs.in_base_terms(y) for y in sorted(self.theirs.added)}
+        # An addition that is a candidate of an ambiguous match is already
+        # part of that conflict.
+        ours = {y: self.ours.in_base_terms(y) for y in sorted(self.ours.added) if y not in self.ours.blocked_after}
+        theirs = {y: self.theirs.in_base_terms(y) for y in sorted(self.theirs.added) if y not in self.theirs.blocked_after}
         result = match(list(ours.values()), list(theirs.values()))
         # An ambiguous pick is still a pairing of two additions: if it is
         # not clean, it conflicts like any other.

@@ -514,6 +514,13 @@ interference check, the APS Viewer, FastAPI.
     it, with the side's local transforms. The node hung on the base
     subassembly gets a local transform that puts it where the side has
     it, so it follows whatever move the merged subassembly ends up with.
+- **What cannot be identified.** An ambiguous record on either side is a
+  conflict (kind `ambiguous`; records listing the same candidates are
+  one conflict). Every base instance it lists, and for a subassembly tie
+  the parts the tied subassemblies hold, is left out of the rest of the
+  merge, as is every addition it lists as a candidate. A restructured
+  record on either side is a conflict (kind `restructured`) for the
+  parts it regroups. Merging a one-sided restructure is later work.
 
 ## Manifest schema (what a commit stores)
 

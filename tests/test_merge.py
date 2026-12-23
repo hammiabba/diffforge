@@ -3,9 +3,10 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_merge_cases import BRACKET_MOVE, FILES, VARIANTS
 from fixtures.make_subassembly_cases import FILES as SUB
-from fixtures.make_subassembly_cases import MOUNT
+from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, WRAPPER
 
 from diffforge.diff import diff
 from diffforge.match import leaves
@@ -243,3 +244,40 @@ def test_an_added_subassembly_is_added_with_its_parts(repo):
     _, _, _, merged = _merge_commit(repo, "base", "mount_removed", SUB, base="mount_removed")
     assert MOUNT in _base_names(repo, merged).values()
     assert diff(repo, merged, _expected(repo, "base", SUB)) == []
+
+
+# --- what cannot be identified ----------------------------------------------------
+
+
+def test_an_ambiguous_match_on_one_branch_is_a_conflict(repo):
+    # Ours swaps two near-identical stacked shims: the diff cannot tell a
+    # swap from two 1% reshapes. Theirs renames the bolts, which merges.
+    base, ours_id, theirs_id = _fork(repo, "shims_swapped", "bolts_reordered", CASES)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "ambiguous"
+    assert conflict.theirs == ()
+    # The diff gives one record per untrusted pair; they describe one tie.
+    assert [r.kind for r in conflict.ours] == ["ambiguous", "ambiguous"]
+    names = {leaf.instance_id: leaf.name for leaf in leaves(repo, base)}
+    assert [names[i] for i in conflict.ours[0].detail["candidates_before"]] == ["shim", "shim"]
+
+
+def test_a_restructure_on_one_branch_is_a_conflict_for_its_parts(repo):
+    # Ours flattens the mount; theirs moves the bracket inside it. The
+    # bracket's move is not reported separately: its grouping is the conflict.
+    base, ours_id, theirs_id = _fork(repo, "flattened", "bracket_moved", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "restructured"
+    assert _base_names(repo, base)[conflict.base_ref] == MOUNT
+    (record,) = conflict.ours
+    assert sorted(_base_names(repo, base)[i] for i in record.detail["parts_before"]) == MOUNT_PARTS
+
+
+def test_a_subassembly_tie_is_a_conflict(repo):
+    # Ours wraps the mount in a carrier that holds nothing else, so which
+    # of the two is the old mount cannot be told.
+    base, ours_id, theirs_id = _fork(repo, "wrapped", "bracket_moved", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "ambiguous"
+    (record,) = conflict.ours
+    assert [_base_names(repo, ours_id)[i] for i in record.detail["candidates_after"]] == [WRAPPER, MOUNT]
