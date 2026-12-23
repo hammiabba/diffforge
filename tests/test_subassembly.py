@@ -1,15 +1,26 @@
 """Subassembly roll-up (D4): fixtures, subassembly matching, moved roll-up, restructured."""
 
+import dataclasses
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
 import pytest
-from fixtures.make_subassembly_cases import BRACKET_MOVE, FILES, MOUNT, MOUNT_MOVE, MOUNT_PARTS, MOUNT_TURN_DEG, ROOT
+from fixtures.make_subassembly_cases import (
+    BRACKET_MOVE,
+    FILES,
+    MOUNT,
+    MOUNT_MOVE,
+    MOUNT_PARTS,
+    MOUNT_TURN_DEG,
+    ROOT,
+    WRAPPER,
+)
 
 from diffforge.diff import diff, hierarchy, match_subassemblies
 from diffforge.ingest import load_assembly
 from diffforge.match import leaves, match
+from diffforge.model import Tree
 from diffforge.report import render
 from diffforge.store import Repo
 
@@ -75,7 +86,7 @@ def _subassembly_matching(repo, a, b) -> dict[str, str]:
     pairs = {p.before: p.after for p in result.matched}
     tree = lambda c: hierarchy(repo.read_tree(repo.read_commit(c).tree))  # noqa: E731
     names_a, names_b = _names(repo, a), _names(repo, b)
-    return {names_a[x]: names_b[y] for x, y in match_subassemblies(tree(a), tree(b), pairs).items()}
+    return {names_a[x]: names_b[y] for x, y in match_subassemblies(tree(a), tree(b), pairs).pairs.items()}
 
 
 def test_subassemblies_match_by_their_leaves(repo):
@@ -116,6 +127,86 @@ def test_grouping_a_flat_export_is_one_restructured_record(repo):
 def test_same_grouping_is_not_restructured(repo):
     a, b = _commits(repo, "base", "mount_and_bracket_moved")
     assert "restructured" not in _kinds(diff(repo, a, b))
+
+
+# --- subassembly ties ------------------------------------------------------------
+
+
+def test_wrapped_subassembly_is_one_ambiguous_record_and_nothing_else(repo):
+    a, b = _commits(repo, "base", "wrapped")
+    records = diff(repo, a, b)
+    assert _kinds(records) == ["ambiguous"]
+    (record,) = records
+    names_a, names_b = _names(repo, a), _names(repo, b)
+    assert [names_a[i] for i in record.detail["candidates_before"]] == [MOUNT]
+    # Both candidates, outermost first.
+    assert [names_b[i] for i in record.detail["candidates_after"]] == [WRAPPER, MOUNT]
+    assert sorted(names_b[i] for i in record.detail["subassembly"]["parts_after"]) == MOUNT_PARTS
+
+    text = render(records, leaves(repo, a), leaves(repo, b))
+    assert text.splitlines()[0] == "5 parts before, 5 after: 3 unchanged, 1 ambiguous"
+    assert (
+        f"  subassemblies {MOUNT} -> {WRAPPER}, {MOUNT} (holding bracket, motor):"
+        " cannot tell which is which; not reported as restructured\n" in text
+    )
+
+
+def test_unwrapping_a_subassembly_is_one_ambiguous_record(repo):
+    a, b = _commits(repo, "wrapped", "base")
+    (record,) = diff(repo, a, b)
+    assert record.kind == "ambiguous"
+    assert [_names(repo, a)[i] for i in record.detail["candidates_before"]] == [WRAPPER, MOUNT]
+
+
+def test_same_wrapped_file_twice_has_no_changes(repo):
+    # Equal chains pair outermost to outermost: no tie, no records.
+    a, b = _commits(repo, "wrapped", "wrapped")
+    assert diff(repo, a, b) == []
+
+
+def _reordered(tree: Tree) -> tuple[Tree, dict[int, int]]:
+    """The same tree with every child list reversed and ids renumbered depth-first.
+
+    Stands in for another platform, where node hashes sort differently
+    and so the same file gets other instance ids.
+    """
+    nodes, new_id = [], {}
+
+    def visit(old: int, parent: int | None) -> int:
+        nid = len(nodes)
+        new_id[old] = nid
+        nodes.append(None)
+        children = tuple(visit(c, nid) for c in reversed(tree.nodes[old].children))
+        nodes[nid] = dataclasses.replace(tree.nodes[old], instance_id=nid, parent=parent, children=children)
+        return nid
+
+    roots = tuple(visit(r, None) for r in reversed(tree.roots))
+    return Tree(tree.hash, tuple(nodes), roots), new_id
+
+
+def test_wrapper_tie_does_not_depend_on_instance_order(repo):
+    a, b = _commits(repo, "base", "wrapped")
+    pairs = {p.before: p.after for p in match(leaves(repo, a), leaves(repo, b)).matched}
+    tree_a = repo.read_tree(repo.read_commit(a).tree)
+    tree_b = repo.read_tree(repo.read_commit(b).tree)
+    shuffled_a, ids_a = _reordered(tree_a)
+    shuffled_b, ids_b = _reordered(tree_b)
+    assert ids_a != {i: i for i in ids_a} and ids_b != {i: i for i in ids_b}
+
+    def by_name(ta: Tree, tb: Tree, pairs: dict[int, int]):
+        grouping = match_subassemblies(hierarchy(ta), hierarchy(tb), pairs)
+        name_a = lambda i: ta.nodes[i].name  # noqa: E731
+        name_b = lambda i: tb.nodes[i].name  # noqa: E731
+        matched = sorted((name_a(s), name_b(t)) for s, t in grouping.pairs.items())
+        ties = [
+            ([name_a(s) for s in tie.before], [name_b(t) for t in tie.after], sorted(map(name_b, tie.parts_after)))
+            for tie in grouping.ambiguous
+        ]
+        return matched, ties
+
+    original = by_name(tree_a, tree_b, pairs)
+    shuffled = by_name(shuffled_a, shuffled_b, {ids_a[x]: ids_b[y] for x, y in pairs.items()})
+    assert original == shuffled == ([(ROOT, ROOT)], [([MOUNT], [WRAPPER, MOUNT], MOUNT_PARTS)])
 
 
 # --- moved roll-up ----------------------------------------------------------------

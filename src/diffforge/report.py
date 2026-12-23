@@ -185,11 +185,21 @@ def _material(m: dict, show_density: bool) -> str:
 def _ambiguous(
     records: list[ChangeRecord], raw_before: dict[int, str], names_before: dict[int, str], names_after: dict[int, str]
 ) -> list[tuple[str, str]]:
-    """(part name, line) per tie, named by its first candidate before."""
+    """(name, line) per tie, named by its first candidate before."""
     # Records that share a candidate set describe one tie; print it once.
-    groups = dict.fromkeys((tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])) for r in records)
+    groups = {(tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])): r for r in records}
     lines = []
-    for cands_before, cands_after in groups:
+    for (cands_before, cands_after), r in groups.items():
+        if "subassembly" in r.detail:
+            # Subassemblies holding the same parts: the grouping is unclear,
+            # the parts themselves are matched.
+            sub = r.detail["subassembly"]
+            a = ", ".join(_parent(n) for n in sub["names_before"])
+            b = ", ".join(_parent(n) for n in sub["names_after"])
+            parts = ", ".join(sorted(names_after[i] for i in sub["parts_after"]))
+            line = f"subassemblies {a} -> {b} (holding {parts}): cannot tell which is which; not reported as restructured"
+            lines.append((sub["names_before"][0] or "", line))
+            continue
         a = ", ".join(names_before[i] for i in cands_before)
         b = ", ".join(names_after[i] for i in cands_after)
         lines.append((raw_before[cands_before[0]], f"{a} -> {b}: cannot tell which is which; not reported as changed"))

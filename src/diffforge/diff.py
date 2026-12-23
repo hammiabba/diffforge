@@ -50,7 +50,8 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
     tree_b = hierarchy(repo.read_tree(repo.read_commit(commit_b).tree))
     # Only trusted pairs: an ambiguous pick says nothing about grouping.
     pairs = {p.before: p.after for p in result.matched}
-    subassemblies = match_subassemblies(tree_a, tree_b, pairs)
+    grouping = match_subassemblies(tree_a, tree_b, pairs)
+    subassemblies = grouping.pairs
 
     differences = {p.before: _geometry_differences(before[p.before], after[p.after]) for p in result.matched}
     rollup = _MoveRollup(tree_a, tree_b, before, after, pairs, subassemblies, differences)
@@ -70,7 +71,8 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
         records.append(ChangeRecord("ambiguous", pair.before, pair.after, detail))
     records += [ChangeRecord("removed", i, None, {"name": before[i].name}) for i in result.removed]
     records += [ChangeRecord("added", None, i, {"name": after[i].name}) for i in result.added]
-    records += _restructured(tree_a, tree_b, pairs, subassemblies)
+    records += [_ambiguous_subassemblies(tree_a, tree_b, tie) for tie in grouping.ambiguous]
+    records += _restructured(tree_a, tree_b, pairs, grouping)
     return records
 
 
@@ -86,6 +88,13 @@ class Hierarchy:
     def name(self, instance_id: int | None) -> str | None:
         return None if instance_id is None else self.tree.nodes[instance_id].name
 
+    def depth(self, instance_id: int) -> int:
+        """Number of ancestors: 0 for a root."""
+        depth, node = 0, self.tree.nodes[instance_id].parent
+        while node is not None:
+            depth, node = depth + 1, self.tree.nodes[node].parent
+        return depth
+
 
 def hierarchy(tree: Tree) -> Hierarchy:
     under: dict[int, set[int]] = {}
@@ -99,37 +108,115 @@ def hierarchy(tree: Tree) -> Hierarchy:
     return Hierarchy(tree, world_transforms(tree), {k: frozenset(v) for k, v in under.items()})
 
 
-def match_subassemblies(a: Hierarchy, b: Hierarchy, pairs: dict[int, int]) -> dict[int, int]:
-    """{subassembly in A: subassembly in B}, matched by the matched leaves they hold.
+@dataclass(frozen=True)
+class SubassemblyTie:
+    """Subassemblies that hold the same parts as well as each other: no pick is trusted."""
+
+    before: tuple[int, ...]  # candidate instance_ids in A, outermost first
+    after: tuple[int, ...]  # and in B
+    parts_before: tuple[int, ...]  # the matched leaves they hold
+    parts_after: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class SubassemblyMatch:
+    pairs: dict[int, int]  # subassembly in A -> subassembly in B
+    ambiguous: tuple[SubassemblyTie, ...] = ()
+
+
+def match_subassemblies(a: Hierarchy, b: Hierarchy, pairs: dict[int, int]) -> SubassemblyMatch:
+    """Subassemblies of A and B, matched by the matched leaves they hold.
 
     Names are not used: exporters rename and regroup. Each side's
     subassembly is reduced to its matched leaves, mapped into B's ids; the
     cost of a pair is 1 - Jaccard overlap, and a padded assignment (as in
     D1) keeps a pair only when the overlap is above MIN_SUBASSEMBLY_OVERLAP.
     A subassembly with no matched leaves matches nothing.
+
+    Subassemblies on one side that hold the same leaves are nested in each
+    other (a wrapper with nothing else in it), so overlap can't tell them
+    apart. They are matched as one chain, and a chain pairs with a chain
+    of the same length outermost to outermost, by nesting depth. A chain
+    that gained or lost a level, or two chains that tie for one partner,
+    have no pick that the structure supports; instance-id order would
+    decide, and it differs between platforms, so they are reported as a
+    SubassemblyTie and left unmatched.
     """
     matched_after = set(pairs.values())
-    held_a = {s: {pairs[x] for x in leaves if x in pairs} for s, leaves in sorted(a.leaves_under.items())}
-    held_b = {s: leaves & matched_after for s, leaves in sorted(b.leaves_under.items())}
-    held_a = {s: x for s, x in held_a.items() if x}
-    held_b = {s: x for s, x in held_b.items() if x}
-    if not held_a or not held_b:
-        return {}
-    ids_a, ids_b = list(held_a), list(held_b)
-    cost = np.array([[1.0 - len(held_a[s] & held_b[t]) / len(held_a[s] | held_b[t]) for t in ids_b] for s in ids_a])
-    return {ids_a[i]: ids_b[j] for i, j in padded_assignment(cost, 1.0 - MIN_SUBASSEMBLY_OVERLAP)}
+    chains_a = _chains(a, {s: frozenset(pairs[x] for x in leaves if x in pairs) for s, leaves in a.leaves_under.items()})
+    chains_b = _chains(b, {s: leaves & matched_after for s, leaves in b.leaves_under.items()})
+    if not chains_a or not chains_b:
+        return SubassemblyMatch({})
+    sets_a, sets_b = sorted(chains_a, key=sorted), sorted(chains_b, key=sorted)
+    cost = np.array([[1.0 - len(x & y) / len(x | y) for y in sets_b] for x in sets_a])
+    limit = 1.0 - MIN_SUBASSEMBLY_OVERLAP
+
+    matched, ties = {}, []
+    for i, j in padded_assignment(cost, limit):
+        # Another partner that fits exactly as well, on either side, is a tie.
+        rivals_b = [k for k in range(len(sets_b)) if k != j and cost[i, k] <= cost[i, j] + TIE_TOL]
+        rivals_a = [k for k in range(len(sets_a)) if k != i and cost[k, j] <= cost[i, j] + TIE_TOL]
+        chain_a, chain_b = chains_a[sets_a[i]], chains_b[sets_b[j]]
+        if rivals_a or rivals_b or len(chain_a) != len(chain_b):
+            before = [s for k in [i, *rivals_a] for s in chains_a[sets_a[k]]]
+            after = [t for k in [j, *rivals_b] for t in chains_b[sets_b[k]]]
+            parts_a = {x for x, y in pairs.items() if y in sets_a[i]}
+            ties.append(SubassemblyTie(tuple(before), tuple(after), tuple(sorted(parts_a)), tuple(sorted(sets_b[j]))))
+        else:
+            matched.update(zip(chain_a, chain_b))
+    ties.sort(key=lambda tie: tie.parts_after)
+    return SubassemblyMatch(matched, tuple(ties))
 
 
-def _restructured(a: Hierarchy, b: Hierarchy, pairs: dict[int, int], subassemblies: dict[int, int]) -> list[ChangeRecord]:
+# Overlaps are ratios of small integers; anything closer than this is equal.
+TIE_TOL = 1e-9
+
+
+def _chains(h: Hierarchy, held: dict[int, frozenset[int]]) -> dict[frozenset[int], list[int]]:
+    """Subassemblies grouped by the leaves they hold, outermost first.
+
+    Two subassemblies holding the same leaves are always nested, since a
+    leaf has one parent, so sorting a group by depth gives its chain.
+    """
+    chains: dict[frozenset[int], list[int]] = defaultdict(list)
+    for s, leaves in held.items():
+        if leaves:
+            chains[frozenset(leaves)].append(s)
+    return {k: sorted(v, key=h.depth) for k, v in chains.items()}
+
+
+def _ambiguous_subassemblies(a: Hierarchy, b: Hierarchy, tie: SubassemblyTie) -> ChangeRecord:
+    detail = {
+        "candidates_before": list(tie.before),
+        "candidates_after": list(tie.after),
+        "subassembly": {
+            "names_before": [a.name(s) for s in tie.before],
+            "names_after": [b.name(t) for t in tie.after],
+            "parts_before": list(tie.parts_before),
+            "parts_after": list(tie.parts_after),
+        },
+    }
+    # No pick to name: the refs are the outermost candidate on each side.
+    return ChangeRecord("ambiguous", tie.before[0], tie.after[0], detail)
+
+
+def _restructured(a: Hierarchy, b: Hierarchy, pairs: dict[int, int], grouping: SubassemblyMatch) -> list[ChangeRecord]:
     """One record per (old parent, new parent) grouping that changed.
 
     A matched leaf is regrouped when its parent in B is not the partner of
     its parent in A: moved into another subassembly, out to the top level,
-    or its subassembly dissolved (flattened export) or newly created.
+    or its subassembly dissolved (flattened export) or newly created. A
+    leaf whose parent is in a subassembly tie is not judged: the tie's
+    ambiguous record stands for it.
     """
+    subassemblies = grouping.pairs
+    tied_a = {s for tie in grouping.ambiguous for s in tie.before}
+    tied_b = {t for tie in grouping.ambiguous for t in tie.after}
     moved: dict[tuple[int | None, int | None], list[tuple[int, int]]] = defaultdict(list)
     for x, y in pairs.items():
         parent_a, parent_b = a.tree.nodes[x].parent, b.tree.nodes[y].parent
+        if parent_a in tied_a or parent_b in tied_b:
+            continue
         # A parentless leaf (a free shape) has no subassembly to compare.
         partner = None if parent_a is None else subassemblies.get(parent_a, -1)
         if partner != parent_b:

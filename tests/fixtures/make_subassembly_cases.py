@@ -23,11 +23,14 @@ FILES = {
     "mount_and_bracket_moved": HERE / "sub_mount_and_bracket_moved.step",
     "bracket_moved": HERE / "sub_bracket_moved.step",
     "flattened": HERE / "sub_flattened.step",
+    "wrapped": HERE / "sub_wrapped.step",
 }
 
 ROOT = "rig"
 MOUNT = "motor_mount"
 MOUNT_PARTS = ["bracket", "motor"]
+# Holds only the mount, so it and the mount hold the same parts.
+WRAPPER = "mount_carrier"
 
 MOUNT_AT = (20, 0, 4)
 MOUNT_TURN_DEG = 30  # about Z
@@ -71,7 +74,11 @@ def build(variant: str) -> cq.Assembly:
             .add(bracket, name="bracket", loc=bracket_loc)
             .add(motor, name="motor", loc=motor_loc, material=steel)
         )
-        assembly.add(mount, name=MOUNT, loc=mount_loc)
+        if variant == "wrapped":
+            # The same mount at the same world placement, one level deeper.
+            assembly.add(cq.Assembly(name=WRAPPER).add(mount, name=MOUNT), name=WRAPPER, loc=mount_loc)
+        else:
+            assembly.add(mount, name=MOUNT, loc=mount_loc)
     return assembly
 
 

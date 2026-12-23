@@ -316,9 +316,18 @@ calibration (D5), merge.
   assignment so a pair is kept only when the overlap is above
   MIN_SUBASSEMBLY_OVERLAP = 0.5. A subassembly with no matched leaves
   matches nothing.
-  - Limitation: a subassembly wrapped in a new single-child
-    subassembly holds the same leaves as its wrapper; the tie is broken
-    by assignment order, not reported.
+  - Ties: subassemblies on one side that hold the same matched leaves
+    are always nested (a wrapper with nothing else in it), so overlap
+    can't tell them apart. They are matched as one chain, outermost
+    first by nesting depth. Chains of equal length pair outermost to
+    outermost, so an unchanged wrapped file diffed against itself still
+    gives zero records. A chain that gained or lost a level (a wrapper
+    added or removed), or a chain with a rival partner at the same
+    overlap, has no pick the structure supports; instance-id order
+    would decide, and it differs between platforms. Such a tie is left
+    unmatched and reported as one `ambiguous` record listing every
+    candidate subassembly on both sides, and leaves whose parent is in
+    the tie get no restructured record.
 - **restructured.** A matched leaf is regrouped when its parent in B is
   not the partner of its parent in A: moved into another subassembly,
   out to the top level, or its subassembly dissolved or newly created
@@ -442,7 +451,11 @@ ChangeRecord   (diff output; not stored in commits)
                 material_changed: {before, after}, each {name,
                   has_density}
                 ambiguous: {candidates_before, candidates_after}; the
-                  refs are the matcher's untrusted pick
+                  refs are the matcher's untrusted pick. For a
+                  subassembly tie the candidates are subassemblies,
+                  outermost first, the refs are the outermost on each
+                  side, and subassembly: {names_before, names_after,
+                  parts_before, parts_after} is added
                 restructured: {parent_before, parent_after (names, null
                   for a free shape), parts_before, parts_after (leaf
                   instance ids)}; the refs are the parents' instance ids

@@ -160,5 +160,9 @@ groups, give one restructured line per regrouping and no moves.
   data.
 - When a subassembly's parts moved differently, its own move is taken
   from its exported placement, which another exporter may put elsewhere.
-  The changelog flags these moves. A subassembly wrapped in a new
-  single-child subassembly may not be reported as restructured.
+  The changelog flags these moves.
+- A subassembly wrapped in a new subassembly that holds nothing else (or
+  unwrapped) can't be told apart from its wrapper by the parts they
+  hold. DiffForge does not guess: it reports one ambiguous line listing
+  both candidates, and no restructured line. The same wrapped file
+  compared with itself still reports no changes.
