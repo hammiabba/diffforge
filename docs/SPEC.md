@@ -374,6 +374,72 @@ calibration (D5), merge.
     a "subassembly_frame" move is flagged, and the subassembly's parts
     count as touched in the summary.
 
+## Phase 2, part B1: calibration harness
+
+Measures descriptor noise so D5 thresholds can be set from data. B1
+measures and suggests; it changes no threshold constant. Setting them is
+a later part, from real Fusion and Onshape exports.
+
+- **Input.** A folder of STEP files named `<part>-<source>.step`
+  (`bracket-fusion.step`, `bracket-onshape.step`). Files with the same
+  part are the same physical part from different exporters or settings.
+  The part is everything before the last `-`, so sources contain no `-`.
+  Each file holds exactly one part, read with the XCAF loader (mm, D2)
+  and described as in step 3, with its world pose (world transform x
+  canonical frame).
+- **Known motions.** An optional `placements.json` maps a file stem to
+  the 4x4 world motion (mm) of that copy relative to the others, for
+  copies rotated or moved on purpose. Unlisted files did not move. A key
+  with no matching file is an error.
+- **Measurements.** For every pair of files, each geometry field
+  (`GEOMETRY_FIELDS`) gives an absolute difference in the field's units
+  and a relative one: the largest per-component difference over the
+  larger magnitude. Exceptions: the centroid offset is divided by the
+  larger part's largest OBB dim, since it sits near zero; cylinder radii
+  compare as sets (Hausdorff distance between the radius lists, infinite
+  when only one side has cylinders); OBB dims and centroid are not
+  measured when either part is `inertia_degenerate`; handedness is 1 when
+  both are known and differ, not measured when either is unknown, and
+  only measured within a part. Same-part pairs also give the pose
+  difference after removing the known motions (a's pose carried by
+  motion_b x motion_a⁻¹): translation in mm (relative: over the largest
+  OBB dim) and rotation in degrees, discounting what a's symmetry hides,
+  as in the diff.
+- **CSV.** One row per measurement, columns in this order (new columns
+  only ever go at the end): `kind` (`same_part` or `different_part`),
+  `field`, `part_a`, `source_a`, `part_b`, `source_b`, `abs_diff`,
+  `rel_diff`, `note`. Values carry every digit; a value that was not
+  measured is an empty cell with the reason in `note`.
+- **Report.** Per field, on its scale (relative, except the two pose
+  fields, which are absolute because their tolerances are): max and
+  99th-percentile same-part noise (an observed value, not interpolated),
+  the minimum different-part distance and which two files gave it, and
+  the gap = distance / noise. Flags: noise reaching the distance, a
+  proposed tolerance reaching it, and exports of one part disagreeing on
+  handedness. Proposed tolerance = 3 x max noise, at least 1e-9 relative
+  and 1e-7 absolute (OCC's confusion tolerance, in the field's units);
+  printed as a suggestion with the constants in use. The distance is per
+  field: a field that alone can't separate two parts is reported as such,
+  even if other fields do.
+- **CLI.** `diffforge calibrate <dir> [--csv path]` prints the report and
+  writes the CSV (default `calibration.csv`). It needs no repository.
+- **Built-in set.** `tests/fixtures/make_calibration_set.py` writes five
+  parts (filleted bracket, chamfered shaft with keyway, revolved pulley,
+  M5 washer, 300 mm housing), each as the reference AP214 mm export, in
+  inches, as AP242, with the geometry rotated and moved, placed by an
+  assembly transform, and as a round trip (written, read, written).
+  This is OCC writing and OCC reading, so it measures OCC-only noise:
+  on the first run under 1e-10 relative in every descriptor field, about
+  ten orders of magnitude below the closest different parts, and pose
+  noise under 1e-12 mm and 2e-9 degrees. It proves the harness
+  works, not what the thresholds should be. Fusion and Onshape exports
+  of these parts, in the same folder layout, are what will set them.
+  It was built before any threshold was set from it and must not be
+  adjusted to make thresholds pass (see Evaluation).
+- Measured on the way: the 6 mm keyway does not break the shaft's
+  inertia tie (EIGEN_GAP_TOL), so the shaft is `inertia_degenerate` like
+  the pulley and washer, and its box and centroid are not compared.
+
 ## Manifest schema (what a commit stores)
 
 ```
@@ -661,6 +727,13 @@ Total: **5 to 6 weeks part-time.**
 - Generate test assemblies with CadQuery; ground truth for known changes
   (moved part, resized hole, added fasteners) comes free from the
   generating script.
+- Fixture generators are deterministic: the STEP header (timestamp,
+  author, organization) is fixed and each script writes in a fixed order
+  in its own process, since OCC numbers assembly occurrences per
+  process. On the platform recorded in `step_header.GENERATED_ON` a
+  rerun reproduces every committed file byte for byte; elsewhere the C
+  math library can differ in the last bit, so the test compares STEP
+  tokens with numbers within 1e-12.
 - Material changes: first check whether material/density survives the
   CadQuery → STEP → OCC round trip. If not, test material detection only on
   STEP files that carry it, or state it as unsupported.
