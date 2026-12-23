@@ -47,3 +47,84 @@ def test_ref_writes_leave_no_temp_files(repo):
     repo.commit(FILES["cylinder"], "one")
     repo.commit(FILES["cylinder"], "two")
     assert sorted(p.name for p in (repo.root / "refs" / "heads").iterdir()) == ["main"]
+
+
+# --- branch, branches, switch -----------------------------------------------
+
+
+def test_branch_points_at_the_current_tip_without_switching(repo):
+    tip = repo.commit(FILES["cylinder"], "one")
+    assert repo.branch("variant") == tip.id
+    assert repo.branches() == ["main", "variant"]
+    assert _ref(repo, "variant") == tip.id
+    assert repo.current_branch() == "main"
+
+
+def test_branch_at_an_earlier_commit(repo):
+    first = repo.commit(FILES["cylinder"], "one")
+    repo.commit(FILES["l_bracket"], "two")
+    assert repo.branch("old", at=first.id[:8]) == first.id
+    assert _ref(repo, "old") == first.id
+
+
+def test_switch_then_commit_advances_only_that_branch(repo):
+    base = repo.commit(FILES["cylinder"], "base")
+    repo.branch("variant")
+    repo.switch("variant")
+    assert repo.current_branch() == "variant"
+    assert repo.head() == base.id
+
+    on_variant = repo.commit(FILES["l_bracket"], "on variant")
+    assert on_variant.parents == (base.id,)
+    assert _ref(repo, "variant") == on_variant.id
+    assert _ref(repo, "main") == base.id
+
+    repo.switch("main")
+    on_main = repo.commit(FILES["l_bracket_mirror"], "on main")
+    assert on_main.parents == (base.id,)
+    assert _ref(repo, "main") == on_main.id
+    assert _ref(repo, "variant") == on_variant.id
+
+
+def test_current_branch_survives_reopening(repo, tmp_path):
+    repo.commit(FILES["cylinder"], "one")
+    repo.branch("variant")
+    repo.switch("variant")
+    assert Repo(tmp_path).current_branch() == "variant"
+
+
+def test_branch_refuses_an_existing_name(repo):
+    repo.commit(FILES["cylinder"], "one")
+    repo.branch("variant")
+    with pytest.raises(FileExistsError):
+        repo.branch("variant")
+    with pytest.raises(FileExistsError):
+        repo.branch("main")
+
+
+def test_branch_needs_a_commit(repo):
+    with pytest.raises(ValueError, match="no commits"):
+        repo.branch("variant")
+    assert repo.branches() == []
+
+
+def test_switch_to_a_missing_branch_fails_and_keeps_head(repo):
+    repo.commit(FILES["cylinder"], "one")
+    with pytest.raises(KeyError):
+        repo.switch("nope")
+    assert repo.current_branch() == "main"
+
+
+@pytest.mark.parametrize("bad", ["", ".hidden", "a/b", "../x", "-x", "a b", "x\n"])
+def test_branch_names_must_be_plain_file_names(repo, bad):
+    repo.commit(FILES["cylinder"], "one")
+    with pytest.raises(ValueError, match="branch name"):
+        repo.branch(bad)
+    with pytest.raises(ValueError, match="branch name"):
+        repo.switch(bad)
+
+
+def test_branch_names_may_contain_dots_and_dashes(repo):
+    tip = repo.commit(FILES["cylinder"], "one")
+    repo.branch("v1.2-thicker_bracket")
+    assert _ref(repo, "v1.2-thicker_bracket") == tip.id

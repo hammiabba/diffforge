@@ -283,6 +283,14 @@ calibration (D5), merge.
   `main`, which has no ref file until its first commit. `commit()`
   writes the new commit with the current tip as its parent and advances
   the current branch. Ref files are replaced by an atomic rename.
+- **Branch API.** `branch(name, at=None)` creates a ref at `at` (a
+  commit id prefix or branch name; default the current tip) without
+  switching; it refuses an existing name and a branch with no commits.
+  `branches()` lists names with a ref; `switch(name)` repoints HEAD and
+  refuses a missing branch. Commits come from STEP files, not from a
+  working copy, so switching changes nothing but HEAD. A branch name is
+  a plain file name: letters, digits, `.`, `_`, `-`, no slash, not
+  starting with `.` or `-`.
 
 ## Manifest schema (what a commit stores)
 

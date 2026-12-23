@@ -21,6 +21,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from diffforge.model import AssemblyNode, Commit, PartRecord, Tree
 DIR = ".diffforge"
 HEADS = "refs/heads"
 DEFAULT_BRANCH = "main"
+BRANCH_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 
 
 def _utc_now() -> datetime:
@@ -142,6 +144,38 @@ class Repo:
             if not mismatches(record.descriptors, d):
                 return record.fingerprint_id
         return None
+
+    # --- branches ----------------------------------------------------------
+
+    def branch(self, name: str, at: str | None = None) -> str:
+        """Create branch `name` at `at` (default: the current tip) and return its commit id.
+
+        Does not switch to it.
+        """
+        _check_branch_name(name)
+        if (self.root / HEADS / name).exists():
+            raise FileExistsError(f"branch already exists: {name}")
+        commit_id = self.head() if at is None else self.resolve(at)
+        if commit_id is None:
+            raise ValueError(f"branch {self.current_branch()} has no commits yet")
+        self._set_ref(f"{HEADS}/{name}", commit_id)
+        return commit_id
+
+    def branches(self) -> list[str]:
+        """Names of the branches that have a ref, sorted.
+
+        A new repository's main has no ref until its first commit.
+        """
+        return sorted(p.name for p in (self.root / HEADS).iterdir() if not p.name.startswith("."))
+
+    def switch(self, name: str) -> None:
+        """Make `name` the current branch. There is no working copy to update."""
+        _check_branch_name(name)
+        if not (self.root / HEADS / name).exists():
+            raise KeyError(f"no branch named {name}")
+        tmp = self.root / ".HEAD.tmp"
+        tmp.write_text(f"ref: {HEADS}/{name}\n")
+        os.replace(tmp, self.root / "HEAD")
 
     # --- read --------------------------------------------------------------
 
@@ -271,6 +305,13 @@ class Repo:
         with os.fdopen(fd, "w") as f:
             f.write(commit_id + "\n")
         os.replace(tmp, path)
+
+
+def _check_branch_name(name: str) -> None:
+    # A plain file name under refs/heads: no slashes, so no nested refs and
+    # no path tricks, and no leading dot, which marks temp files there.
+    if not BRANCH_NAME.fullmatch(name):
+        raise ValueError(f"not a valid branch name: {name!r}")
 
 
 def _git_author(cwd: Path) -> str:
