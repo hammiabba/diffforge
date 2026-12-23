@@ -13,6 +13,7 @@ from collections import Counter
 
 from diffforge.diff import ROTATION_TOL_DEG
 from diffforge.match import Leaf, meaningful_name
+from diffforge.merge import Conflict
 from diffforge.model import ChangeRecord
 
 # Section order and headings.
@@ -71,6 +72,86 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
         # line breaks ties between parts with the same name.
         lines += ["", heading, *(f"  {line}" for _, line in sorted(section))]
     return "\n".join(lines) + "\n"
+
+
+# What each kind of merge conflict means, after the part's name.
+CONFLICT_HEADINGS = {
+    "moved": "moved differently on the two branches",
+    "geometry_changed": "reshaped differently on the two branches",
+    "renamed": "renamed differently on the two branches",
+    "material_changed": "material changed differently on the two branches",
+    "removed": "removed on one branch, changed on the other",
+    "added": "added on both branches, differently",
+    "ambiguous": "cannot tell which part is which",
+    "restructured": "regrouped on one branch; merging a regrouping is not supported yet",
+}
+
+
+def render_conflicts(
+    conflicts: list[Conflict], base: list[Leaf], ours: list[Leaf], theirs: list[Leaf], base_names: dict[int, str]
+) -> str:
+    """The merge conflict report: one block per conflict, each side's change worded as in the changelog.
+
+    `base`, `ours` and `theirs` are the leaves of the three commits;
+    base_names names every base instance, subassemblies included.
+    """
+    labels = {"base": _labels(base), "ours": _labels(ours), "theirs": _labels(theirs)}
+    leaves = {"base": {leaf.instance_id: leaf for leaf in base}, "ours": {leaf.instance_id: leaf for leaf in ours}}
+    blocks = []
+    for c in conflicts:
+        lines = [f"{_conflict_label(c, labels, base_names)}: {CONFLICT_HEADINGS[c.kind]}"]
+        for side, records in (("ours", c.ours), ("theirs", c.theirs)):
+            if records:
+                text = _conflict_side(c.kind, side, records, labels, leaves, base_names)
+                lines.append(f"  {side + ':':7} {text}")
+        if c.differences:
+            # Additions: theirs' part described against ours'.
+            text = "; ".join(_describe(r, leaves["ours"], labels["ours"]) for r in c.differences)
+            lines.append(f"  theirs differs from ours: {text}")
+        blocks.append(lines)
+    # Sorted, like the changelog, so the text does not depend on instance-id order.
+    blocks.sort()
+    heading = f"{_plural(len(conflicts), 'conflict')}; no merge commit written."
+    return "\n".join([heading, *("\n".join(["", *(f"  {line}" for line in b)]) for b in blocks)]) + "\n"
+
+
+def _conflict_label(c: Conflict, labels: dict, base_names: dict[int, str]) -> str:
+    if c.kind == "added":
+        return labels["ours"][c.ours[0].after_ref]
+    if c.kind == "restructured":
+        record = (c.ours or c.theirs)[0]
+        return ", ".join(sorted(labels["base"][x] for x in record.detail["parts_before"]))
+    if c.kind == "ambiguous":
+        record = (c.ours or c.theirs)[0]
+        if "subassembly" in record.detail:
+            return ", ".join(_parent(n) for n in record.detail["subassembly"]["names_before"])
+        return ", ".join(labels["base"][x] for x in record.detail["candidates_before"])
+    if c.base_ref in labels["base"]:
+        return labels["base"][c.base_ref]
+    return f"{_parent(base_names[c.base_ref])} (subassembly)"
+
+
+def _conflict_side(kind: str, side: str, records, labels: dict, leaves: dict, base_names: dict[int, str]) -> str:
+    """One side's records in a conflict, as one line of text."""
+    if kind == "ambiguous":
+        # The records of one conflict list the same candidates: one line.
+        ((_, line),) = _ambiguous(list(records), base_names, labels["base"], labels[side])
+        return line
+    if kind == "restructured":
+        return "; ".join(_regrouping(r) for r in records)
+    if kind == "added":
+        return "added"
+    if all(r.kind == "removed" for r in records):
+        if len(records) == 1:
+            return "removed"
+        return "removed, with all its parts (" + ", ".join(sorted(labels["base"][r.before_ref] for r in records)) + ")"
+    texts = []
+    for r in records:
+        if r.kind == "renamed":
+            texts.append(f"renamed to {r.detail['after']}")
+        else:
+            texts.append(_describe(r, leaves["base"], labels["base"]))
+    return "; ".join(texts)
 
 
 def _summary(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> str:
@@ -210,8 +291,12 @@ def _restructured(r: ChangeRecord, raw_after: dict[int, str], names_after: dict[
     """(first part name, line) for one regrouping."""
     parts = sorted(r.detail["parts_after"], key=lambda i: names_after[i])
     names = ", ".join(names_after[i] for i in parts)
+    return raw_after[parts[0]], f"{names}: {_regrouping(r)}"
+
+
+def _regrouping(r: ChangeRecord) -> str:
     old, new = _parent(r.detail["parent_before"]), _parent(r.detail["parent_after"])
-    return raw_after[parts[0]], f"{names}: regrouped from {old} into {new}"
+    return f"regrouped from {old} into {new}"
 
 
 def _parent(name: str | None) -> str:

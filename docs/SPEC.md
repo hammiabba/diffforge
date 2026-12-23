@@ -529,6 +529,13 @@ interference check, the APS Viewer, FastAPI.
   merge writes the tree and a commit with parents [ours, theirs] and the
   message "Merge <theirs> into <current branch>"; with conflicts nothing
   is written (no tree, no commit) and the conflicts are returned.
+- **Conflict report.** `render_conflicts()` prints one block per
+  conflict: the part (base name; for an addition, ours' name; a
+  subassembly is marked as one), what conflicts, then each side's
+  records in the changelog's wording ("moved 5.0 mm +X", "removed",
+  "renamed to deck"), and for an addition how theirs' part differs from
+  ours'. Blocks are sorted so the text does not depend on instance-id
+  order.
 
 ## Manifest schema (what a commit stores)
 

@@ -11,6 +11,7 @@ from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, WRAPPER
 from diffforge.diff import diff
 from diffforge.match import leaves
 from diffforge.merge import merge, three_way
+from diffforge.report import render_conflicts
 from diffforge.store import Repo
 
 # The record each fixture change gives in a diff from the base: (kind, part name).
@@ -363,3 +364,74 @@ def test_unrelated_histories_are_refused(repo):
 def test_a_branch_with_no_commits_cannot_merge(repo):
     with pytest.raises(ValueError, match="no commits"):
         merge(repo, "main")
+
+
+# --- conflict report --------------------------------------------------------------
+
+
+def _report(repo, ours: str, theirs: str, files=FILES) -> str:
+    base, ours_id, theirs_id = _fork(repo, ours, theirs, files)
+    conflicts = three_way(repo, base, ours_id, theirs_id).conflicts
+    names = _base_names(repo, base)
+    return render_conflicts(list(conflicts), leaves(repo, base), leaves(repo, ours_id), leaves(repo, theirs_id), names)
+
+
+def test_report_shows_both_moves_of_a_part(repo):
+    assert _report(repo, "bracket_moved", "bracket_moved_other") == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  bracket: moved differently on the two branches\n"
+        "    ours:   moved 5.0 mm +X\n"
+        "    theirs: moved 6.0 mm +Y\n"
+    )
+
+
+def test_report_shows_a_removal_against_a_change(repo):
+    assert _report(repo, "washer_removed", "washer_moved") == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  washer: removed on one branch, changed on the other\n"
+        "    ours:   removed\n"
+        "    theirs: moved 10.0 mm -Y\n"
+    )
+
+
+def test_report_shows_how_two_additions_differ(repo):
+    assert _report(repo, "bolt_added", "bolt_added_elsewhere") == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  bolt_3: added on both branches, differently\n"
+        "    ours:   added\n"
+        "    theirs: added\n"
+        "    theirs differs from ours: moved 120.0 mm +X\n"
+    )
+
+
+def test_report_shows_a_removed_subassembly_against_its_move(repo):
+    assert _report(repo, "mount_removed", "mount_moved", SUB) == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  motor_mount (subassembly): removed on one branch, changed on the other\n"
+        "    ours:   removed, with all its parts (bracket, motor)\n"
+        "    theirs: moved 12.0 mm +Y\n"
+    )
+
+
+def test_report_shows_a_regrouping(repo):
+    assert _report(repo, "flattened", "bracket_moved", SUB) == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  bracket, motor: regrouped on one branch; merging a regrouping is not supported yet\n"
+        "    ours:   regrouped from motor_mount into rig\n"
+    )
+
+
+def test_report_shows_an_ambiguous_match_like_the_changelog(repo):
+    # Duplicate names carry instance ids, which differ between platforms,
+    # so only the wording is checked here.
+    lines = _report(repo, "shims_swapped", "bolts_reordered", CASES).splitlines()
+    assert lines[0] == "1 conflict; no merge commit written."
+    assert lines[2].endswith(": cannot tell which part is which")
+    assert lines[3].startswith("    ours:   shim #")
+    assert lines[3].endswith(": cannot tell which is which; not reported as changed")
+    assert len(lines) == 4
