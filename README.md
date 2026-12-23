@@ -72,15 +72,15 @@ are renamed. Real output (paths and commit ids change per run):
 
 ```
 $ diffforge init
-Initialized empty diffforge repository in /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-ca5x52y3/.diffforge
+Initialized empty diffforge repository in /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-psl4zx81/.diffforge
 
 $ diffforge commit demo_a.step -m "Base assembly with 6 mm plate hole"
-[4ff1c8ae90c8] Base assembly with 6 mm plate hole
+[a4de5c77d9ae] Base assembly with 6 mm plate hole
 
 $ diffforge commit demo_b.step -m "Open hole to 8 mm, move bolt, swap washer for nut"
-[b97ec8431bec] Open hole to 8 mm, move bolt, swap washer for nut
+[446368099a67] Open hole to 8 mm, move bolt, swap washer for nut
 
-$ diffforge diff 4ff1c8ae b97ec843
+$ diffforge diff a4de5c77 44636809
 4 parts before, 4 after: 0 unchanged, 1 removed, 1 added, 1 moved, 1 geometry changed, 3 renamed
 
 Removed
@@ -96,11 +96,11 @@ Geometry changed
   plate: geometry changed, volume -0.9% (-175.9 mm³), area +0.1% (+6.3 mm²), cylinder radius 3.0 -> 4.0 mm
 
 Renamed
-  plate: renamed from mount_plate
-  bolt_m5: renamed from bolt
   base_block: renamed from base
+  bolt_m5: renamed from bolt
+  plate: renamed from mount_plate
 
-Demo repository: /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-ca5x52y3
+Demo repository: /private/var/folders/62/46_5zr4532v_ks6psvy1cl980000gn/T/diffforge-demo-psl4zx81
 ```
 
 ## How matching works
