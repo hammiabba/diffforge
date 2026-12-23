@@ -3,8 +3,11 @@
 Layout under <path>/.diffforge/:
     objects/<hash>.json   commits, trees, nodes, part records
     objects/<hash>.brep   part geometry (BRepTools ASCII)
-    refs/heads/main       id of the latest commit on main
-    HEAD                  "ref: refs/heads/main"
+    refs/heads/<name>     id of the latest commit on branch <name>
+    HEAD                  "ref: refs/heads/<name>", the current branch
+
+A new repository is on branch main, which has no commits (and no ref
+file) until the first commit.
 
 Objects are written once and never modified: a write to an address that
 already exists is skipped, and object files are made read-only. For an
@@ -35,7 +38,8 @@ from diffforge.ingest import Assembly, Instance, load_assembly
 from diffforge.model import AssemblyNode, Commit, PartRecord, Tree
 
 DIR = ".diffforge"
-MAIN = "refs/heads/main"
+HEADS = "refs/heads"
+DEFAULT_BRANCH = "main"
 
 
 def _utc_now() -> datetime:
@@ -68,7 +72,7 @@ class Repo:
             raise FileExistsError(f"repository already exists: {root}")
         (root / "objects").mkdir(parents=True)
         (root / "refs" / "heads").mkdir(parents=True)
-        (root / "HEAD").write_text(f"ref: {MAIN}\n")
+        (root / "HEAD").write_text(f"ref: {HEADS}/{DEFAULT_BRANCH}\n")
         return cls(path, **kwargs)
 
     # --- commit ------------------------------------------------------------
@@ -84,16 +88,20 @@ class Repo:
         self._write_json(tree, model.tree_to_json(root_hashes))
 
         head = self.head()
+        commit = self._write_commit(tree, [head] if head else [], message)
+        self._set_ref(f"{HEADS}/{self.current_branch()}", commit.id)
+        return commit
+
+    def _write_commit(self, tree: str, parents: list[str], message: str) -> Commit:
         data = model.commit_to_json(
             tree=tree,
-            parents=[head] if head else [],
+            parents=parents,
             author=self._author or _git_author(self.root.parent),
             timestamp=self._clock().astimezone(timezone.utc).isoformat(),
             message=message,
         )
         commit_id = model.sha256(model.canonical_json(data))
         self._write_json(commit_id, data)
-        self._set_ref(MAIN, commit_id)
         return model.commit_from_json(commit_id, data)
 
     def _write_node(self, assembly: Assembly, instance_id: int, parts_by_definition: dict) -> str:
@@ -137,8 +145,17 @@ class Repo:
 
     # --- read --------------------------------------------------------------
 
+    def current_branch(self) -> str:
+        """Name of the branch HEAD points at."""
+        head = (self.root / "HEAD").read_text().strip()
+        prefix = f"ref: {HEADS}/"
+        if not head.startswith(prefix):
+            raise ValueError(f"HEAD is not a branch ref: {head!r}")
+        return head[len(prefix) :]
+
     def head(self) -> str | None:
-        ref = self.root / MAIN
+        """Tip of the current branch, or None before its first commit."""
+        ref = self.root / HEADS / self.current_branch()
         return ref.read_text().strip() if ref.exists() else None
 
     def read_commit(self, commit_id: str) -> Commit:
@@ -165,7 +182,7 @@ class Repo:
         return found[0]
 
     def log(self) -> list[Commit]:
-        """Commits on main, newest first, following first parents."""
+        """Commits on the current branch, newest first, following first parents."""
         out = []
         commit_id = self.head()
         while commit_id:
@@ -248,8 +265,11 @@ class Repo:
 
     def _set_ref(self, ref: str, commit_id: str) -> None:
         path = self.root / ref
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(commit_id + "\n")
+        # Write to a temp file and rename, as for objects. The leading dot
+        # keeps the temp name out of the branch namespace.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".")
+        with os.fdopen(fd, "w") as f:
+            f.write(commit_id + "\n")
         os.replace(tmp, path)
 
 

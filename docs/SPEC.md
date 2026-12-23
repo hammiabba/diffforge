@@ -170,7 +170,8 @@ step ends with something runnable and a test.
      diff and the matcher do the comparison, and nothing user-facing may
      depend on instance-id order (the changelog sorts its lines).
    - Layout: `.diffforge/objects/<hash>.json|.brep`,
-     `.diffforge/refs/heads/main`, `.diffforge/HEAD`. Author defaults to
+     `.diffforge/refs/heads/main`, `.diffforge/HEAD` (Phase 2 generalizes
+     this to one ref per branch, see below). Author defaults to
      git config; the clock is injectable so tests are reproducible.
 
    Tests: committing the same file twice yields the same **tree** hash
@@ -270,6 +271,18 @@ step ends with something runnable and a test.
    left bracket swapped for right bracket → reported as a change.
 6. **Text diff report + demo (end of week 2).** Human-readable changelog
    from two commits; record the 90-second demo. This is the MVP.
+
+## Phase 2, part A: branches and subassembly roll-up
+
+Built on the Phase 1 store and diff. Not in part A: the APS Viewer,
+calibration (D5), merge.
+
+- **Refs.** Each branch is a file `refs/heads/<name>` holding its tip
+  commit id. `HEAD` is a symbolic ref, `ref: refs/heads/<name>`, naming
+  the current branch; it never holds a commit id. A new repository is on
+  `main`, which has no ref file until its first commit. `commit()`
+  writes the new commit with the current tip as its parent and advances
+  the current branch. Ref files are replaced by an atomic rename.
 
 ## Manifest schema (what a commit stores)
 
