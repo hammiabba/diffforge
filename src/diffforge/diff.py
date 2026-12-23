@@ -264,6 +264,7 @@ def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
 
 def _move_record(a: Leaf, b: Leaf, differences: list[str], relative: _Reference | None = None) -> ChangeRecord | None:
     """A moved record if b is not where a is, after the reference motion (none: world)."""
+    world = _world_motion(a, b, reshaped=bool(differences))
     if relative is not None:
         a = _moved_by(relative.motion, a)
     distance, direction, rotation = _motion(a, b, reshaped=bool(differences))
@@ -274,6 +275,7 @@ def _move_record(a: Leaf, b: Leaf, differences: list[str], relative: _Reference 
     basis = "definition_frame" if differences else "canonical_pose"
     detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation, "basis": basis}
     detail["relative_to"] = None
+    detail["motion"] = _tuple(world)
     if relative is not None:
         detail["direction"] = relative.local_direction(direction)
         detail["relative_to"] = relative.describe()
@@ -420,6 +422,7 @@ class _MoveRollup:
                 "parts_before": xs,
                 "parts_after": sorted(self.pairs[x] for x in xs),
             },
+            "motion": _tuple(common),
         }
         self.subassembly_records.append(ChangeRecord("moved", s, t, detail))
         self._visit(s, common, _Reference(common, s, t, self.b.name(t), self.b.world[t][:3, :3]))
@@ -442,6 +445,18 @@ class _MoveRollup:
         a, b = _moved_by(motion, self.before[x]), self.after[self.pairs[x]]
         distance, _, rotation = _motion(a, b, reshaped=bool(self.differences[x]))
         return not _is_move(distance, rotation)
+
+
+def _world_motion(a: Leaf, b: Leaf, reshaped: bool) -> np.ndarray:
+    """The world motion taking a to b: after = motion @ before.
+
+    Measured on the same frames as _motion: canonical poses, or the
+    definition frames when the shape changed. For a symmetric part this is
+    one of several motions that look the same.
+    """
+    if reshaped:
+        return np.array(b.placement) @ np.linalg.inv(np.array(a.placement))
+    return np.array(b.pose) @ np.linalg.inv(np.array(a.pose))
 
 
 def _moved_by(motion: np.ndarray, leaf: Leaf) -> Leaf:

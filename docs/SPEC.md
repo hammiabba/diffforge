@@ -522,7 +522,13 @@ ChangeRecord   (diff output; not stored in commits)
                   "definition_frame" when it changed; for a subassembly
                   "parts" or "subassembly_frame"), relative_to (null for
                   a world move, else {before, after, name} of the parent
-                  subassembly whose axes the direction is in)}; a
+                  subassembly whose axes the direction is in), motion
+                  (4x4 world motion, after = motion x before: of the
+                  canonical pose or the definition frame per basis, for
+                  a subassembly the motion its parts fit or its
+                  placement change; the total motion, not the part
+                  beyond relative_to; for a symmetric part one of the
+                  motions that look the same)}; a
                   subassembly move also has subassembly: {name,
                   parts_before, parts_after} and its refs are the
                   subassembly's instance ids

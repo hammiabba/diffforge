@@ -100,6 +100,24 @@ def test_moved_record_reports_distance_and_direction(repo):
     assert moved.detail["basis"] == "definition_frame"
 
 
+@pytest.mark.parametrize("variant, frame", [("moved_reshaped", "placement"), ("rotated", "pose")])
+def test_moved_record_carries_the_world_motion_on_its_basis(repo, variant, frame):
+    # Reshaped: definition frames are compared, so the motion maps
+    # placements. Same shape: canonical poses.
+    a = repo.commit(DIFF["base"], "base")
+    b = repo.commit(DIFF[variant], variant)
+    (moved,) = _by_kind(diff(repo, a.id, b.id), "moved")
+    before = {leaf.instance_id: leaf for leaf in leaves(repo, a.id)}[moved.before_ref]
+    after = {leaf.instance_id: leaf for leaf in leaves(repo, b.id)}[moved.after_ref]
+    motion = np.array(moved.detail["motion"])
+    np.testing.assert_allclose(motion @ np.array(getattr(before, frame)), getattr(after, frame), atol=1e-9)
+    if variant == "moved_reshaped":
+        # The block moved without turning: the motion is the translation alone.
+        expected = np.eye(4)
+        expected[:3, 3] = BLOCK_MOVE
+        np.testing.assert_allclose(motion, expected, atol=1e-9)
+
+
 # --- geometry_changed -------------------------------------------------------
 
 

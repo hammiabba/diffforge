@@ -231,6 +231,9 @@ def test_subassembly_moved_as_a_whole_is_exactly_one_moved_record(repo):
     assert detail["rotation_deg"] == pytest.approx(0.0, abs=1e-6)
     assert detail["basis"] == "parts"
     assert detail["relative_to"] is None
+    expected = np.eye(4)
+    expected[:3, 3] = MOUNT_MOVE
+    np.testing.assert_allclose(detail["motion"], expected, atol=1e-9)
 
 
 def test_moving_a_subassembly_back_is_one_record_the_other_way(repo):
