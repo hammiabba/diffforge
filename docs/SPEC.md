@@ -329,6 +329,37 @@ calibration (D5), merge.
   The changelog prints one line per record ("bracket, motor: regrouped
   from motor_mount into rig"), and the summary counts the regrouped
   parts as touched, not unchanged.
+- **Moved roll-up (D4).** Matched subassemblies are walked from the top
+  down, nested by A's tree. Each subassembly and each matched leaf is
+  judged against the reference motion: the move of the nearest enclosing
+  subassembly that was reported as moved, or no motion at the top, so a
+  part on its own is judged in world coordinates exactly as in Phase 1.
+  A leaf belongs to the deepest matched subassembly that holds it on
+  both sides; a regrouped leaf is judged at the level that still holds
+  it.
+  - A part "fits" a world motion M when M applied to its before pose
+    lands within MOVE_TOL_MM and ROTATION_TOL_DEG of its after pose,
+    using the same comparison as a leaf move (canonical pose with
+    symmetry discounted, or definition frame if reshaped).
+  - A subassembly with at least two matched parts that all fit one
+    motion (tried in order: the reference, the subassembly's own
+    placement change, each part's placement and pose change) gives one
+    moved record if that motion differs from the reference, and nothing
+    below it does. basis = "parts".
+  - Otherwise, if some of its parts fit its own placement change, that
+    is its move (basis = "subassembly_frame"), and each part that did
+    not follow is reported relative to it. If none fit, the placement
+    change moved nothing visible and is not reported, so a re-export
+    that only moves a subassembly's origin is not a move.
+  - A subassembly with one matched part is not rolled up; the part is
+    reported on its own.
+  - A subassembly's distance is that of the mean world centroid of its
+    matched parts; its rotation is the angle of the motion's rotation.
+    For a move relative to a parent subassembly, the direction is given
+    in the parent's axes after the change (so "+X" is the parent's X)
+    and `relative_to` names the parent.
+  - Limitation: when parts disagree, the subassembly's move rests on its
+    exported placement, which another exporter may put elsewhere.
 
 ## Manifest schema (what a commit stores)
 
@@ -393,7 +424,13 @@ ChangeRecord   (diff output; not stored in commits)
                   the distance is below tolerance), rotation_deg (null
                   when orientation is undefined), basis
                   ("canonical_pose" when the shape is unchanged,
-                  "definition_frame" when it changed)}
+                  "definition_frame" when it changed; for a subassembly
+                  "parts" or "subassembly_frame"), relative_to (null for
+                  a world move, else {before, after, name} of the parent
+                  subassembly whose axes the direction is in)}; a
+                  subassembly move also has subassembly: {name,
+                  parts_before, parts_after} and its refs are the
+                  subassembly's instance ids
                 geometry_changed: {fields, volume_delta, area_delta,
                   cylinder_radii: {removed: [...], added: [...]}}
                   (distinct radii, not face-to-face hole matching)

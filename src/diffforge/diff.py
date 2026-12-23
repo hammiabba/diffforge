@@ -8,6 +8,11 @@ Subassemblies (D4) are matched across commits by the leaves they hold,
 never by name, so a regrouped or flattened export still lines up. A
 matched leaf whose parent subassembly is not the partner of its old
 parent gives a restructured record, one per changed grouping.
+
+Moves roll up (D4): a subassembly whose parts all moved together gives
+one moved record and its parts none. If its parts disagree but some
+moved with the subassembly's own placement, that is the subassembly's
+move, and each part that moved differently is reported relative to it.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ import numpy as np
 from diffforge.descriptors import ABS_TOL, REL_TOL, mismatches, unique_radii
 from diffforge.match import Leaf, leaves, match, meaningful_name, padded_assignment, world_transforms
 from diffforge.model import ChangeRecord, Tree
-from diffforge.pose import placement_rotation_deg, rotation_deg
+from diffforge.pose import placement_rotation_deg, rotation_angle_deg, rotation_deg
 from diffforge.store import Repo
 
 # Placeholders until Phase 2 calibration (D5).
@@ -47,9 +52,14 @@ def diff(repo: Repo, commit_a: str, commit_b: str) -> list[ChangeRecord]:
     pairs = {p.before: p.after for p in result.matched}
     subassemblies = match_subassemblies(tree_a, tree_b, pairs)
 
-    records: list[ChangeRecord] = []
+    differences = {p.before: _geometry_differences(before[p.before], after[p.after]) for p in result.matched}
+    rollup = _MoveRollup(tree_a, tree_b, before, after, pairs, subassemblies, differences)
+    records: list[ChangeRecord] = list(rollup.subassembly_records)
     for pair in result.matched:
-        records += _pair_records(before[pair.before], after[pair.after])
+        a, b = before[pair.before], after[pair.after]
+        if pair.before in rollup.leaf_records:
+            records.append(rollup.leaf_records[pair.before])
+        records += _attribute_records(a, b, differences[pair.before])
     # An ambiguous pick is not trusted, so it gets no attribute records:
     # only the candidates it was torn between.
     for pair in result.ambiguous:
@@ -137,16 +147,37 @@ def _restructured(a: Hierarchy, b: Hierarchy, pairs: dict[int, int], subassembli
 
 
 def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
-    """Records for the attributes that differ between two matched instances."""
-    records = []
+    """Records for the attributes that differ between two matched instances, judged on their own."""
     differences = _geometry_differences(a, b)
+    move = _move_record(a, b, differences)
+    return ([move] if move else []) + _attribute_records(a, b, differences)
+
+
+def _move_record(a: Leaf, b: Leaf, differences: list[str], relative: _Reference | None = None) -> ChangeRecord | None:
+    """A moved record if b is not where a is, after the reference motion (none: world)."""
+    if relative is not None:
+        a = _moved_by(relative.motion, a)
     distance, direction, rotation = _motion(a, b, reshaped=bool(differences))
-    if distance > MOVE_TOL_MM or (rotation is not None and rotation > ROTATION_TOL_DEG):
-        # Say which frame the motion was measured in, so a reader knows
-        # whether it rests on the definition-frame assumption (see _motion).
-        basis = "definition_frame" if differences else "canonical_pose"
-        detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation, "basis": basis}
-        records.append(ChangeRecord("moved", a.instance_id, b.instance_id, detail))
+    if not _is_move(distance, rotation):
+        return None
+    # Say which frame the motion was measured in, so a reader knows
+    # whether it rests on the definition-frame assumption (see _motion).
+    basis = "definition_frame" if differences else "canonical_pose"
+    detail = {"distance_mm": distance, "direction": direction, "rotation_deg": rotation, "basis": basis}
+    detail["relative_to"] = None
+    if relative is not None:
+        detail["direction"] = relative.local_direction(direction)
+        detail["relative_to"] = relative.describe()
+    return ChangeRecord("moved", a.instance_id, b.instance_id, detail)
+
+
+def _is_move(distance: float, rotation: float | None) -> bool:
+    return distance > MOVE_TOL_MM or (rotation is not None and rotation > ROTATION_TOL_DEG)
+
+
+def _attribute_records(a: Leaf, b: Leaf, differences: list[str]) -> list[ChangeRecord]:
+    """Records for the attributes other than placement."""
+    records = []
     if differences:
         records.append(ChangeRecord("geometry_changed", a.instance_id, b.instance_id, _geometry_detail(a, b, differences)))
     # Empty names and OCC's numeric fallbacks ('8') are not real names.
@@ -159,6 +190,170 @@ def _pair_records(a: Leaf, b: Leaf) -> list[ChangeRecord]:
         }
         records.append(ChangeRecord("material_changed", a.instance_id, b.instance_id, detail))
     return records
+
+
+@dataclass(frozen=True)
+class _Reference:
+    """A subassembly move already reported, that the parts below it are judged against."""
+
+    motion: np.ndarray  # 4x4 world motion: after = motion @ before
+    before: int  # the subassembly's instance_id in A
+    after: int  # and in B
+    name: str
+    rotation_after: np.ndarray  # 3x3 world rotation of the subassembly in B
+
+    def local_direction(self, direction):
+        """A world unit vector in the subassembly's own axes, so "+X" means its X."""
+        if direction is None:
+            return None
+        return tuple(float(v) for v in self.rotation_after.T @ np.asarray(direction))
+
+    def describe(self) -> dict:
+        return {"before": self.before, "after": self.after, "name": self.name}
+
+
+class _MoveRollup:
+    """Moved records with subassembly roll-up (D4).
+
+    Walks the matched subassemblies from the top down, nested by A's
+    tree. Each subassembly and part is judged against the motion of the
+    nearest enclosing subassembly that was reported as moved (none at the
+    top, so a part on its own is judged in world coordinates, as before):
+
+    - A subassembly with at least two matched parts that all fit one
+      rigid motion gives one moved record if that motion differs from the
+      reference, and nothing below it does.
+    - Otherwise, if some of its parts fit the subassembly's own placement
+      change, that is its move: one record, and the parts that did not
+      follow are reported relative to it. If none fit, the placement
+      change moved nothing visible and is not reported.
+
+    A subassembly's distance is that of the mean centroid of its parts;
+    relative moves give the direction in the parent subassembly's axes.
+    """
+
+    def __init__(self, a: Hierarchy, b: Hierarchy, before, after, pairs, subassemblies, differences):
+        self.a, self.b = a, b
+        self.before, self.after = before, after
+        self.pairs, self.subassemblies, self.differences = pairs, subassemblies, differences
+        self.subassembly_records: list[ChangeRecord] = []
+        self.leaf_records: dict[int, ChangeRecord] = {}
+
+        # Matched leaves inside each matched subassembly on both sides.
+        self.group_leaves = {
+            s: [x for x in sorted(a.leaves_under[s]) if x in pairs and pairs[x] in b.leaves_under[t]]
+            for s, t in subassemblies.items()
+        }
+        children: dict[int | None, list[int]] = defaultdict(list)
+        for s in sorted(subassemblies):
+            children[self._enclosing(a.tree.nodes[s].parent)].append(s)
+        home: dict[int | None, list[int]] = defaultdict(list)
+        for x in sorted(pairs):
+            home[self._home(x)].append(x)
+        self.children, self.home = children, home
+        self._visit(None, np.eye(4), None)
+
+    def _enclosing(self, node: int | None) -> int | None:
+        """Nearest matched subassembly at or above `node` in A."""
+        while node is not None and node not in self.subassemblies:
+            node = self.a.tree.nodes[node].parent
+        return node
+
+    def _home(self, x: int) -> int | None:
+        """Deepest matched subassembly that holds leaf x on both sides."""
+        node = self.a.tree.nodes[x].parent
+        while node is not None:
+            if node in self.subassemblies and x in self.group_leaves[node]:
+                return node
+            node = self.a.tree.nodes[node].parent
+        return None
+
+    def _visit(self, group: int | None, motion: np.ndarray, reference: _Reference | None) -> None:
+        for s in self.children[group]:
+            self._subassembly(s, motion, reference)
+        for x in self.home[group]:
+            a, b = self.before[x], self.after[self.pairs[x]]
+            record = _move_record(a, b, self.differences[x], reference)
+            if record is not None:
+                self.leaf_records[x] = record
+
+    def _subassembly(self, s: int, motion: np.ndarray, reference: _Reference | None) -> None:
+        t = self.subassemblies[s]
+        xs = self.group_leaves[s]
+        own = self.b.world[t] @ np.linalg.inv(self.a.world[s])
+        if len(xs) < 2:
+            # One part is its own move; there is nothing to roll up.
+            self._visit(s, motion, reference)
+            return
+        common = self._common_motion(xs, [motion, own, *self._leaf_motions(xs)])
+        if common is not None:
+            basis = "parts"
+        elif any(self._fits(own, x) for x in xs):
+            common, basis = own, "subassembly_frame"
+        else:
+            self._visit(s, motion, reference)
+            return
+        centre = np.mean([self.before[x].position for x in xs], axis=0)
+        distance, direction, rotation = _relative_motion(motion, common, centre)
+        if not _is_move(distance, rotation):
+            self._visit(s, motion, reference)
+            return
+        if reference is not None:
+            direction = reference.local_direction(direction)
+        detail = {
+            "distance_mm": distance,
+            "direction": direction,
+            "rotation_deg": rotation,
+            "basis": basis,
+            "relative_to": None if reference is None else reference.describe(),
+            "subassembly": {
+                "name": self.b.name(t),
+                "parts_before": xs,
+                "parts_after": sorted(self.pairs[x] for x in xs),
+            },
+        }
+        self.subassembly_records.append(ChangeRecord("moved", s, t, detail))
+        self._visit(s, common, _Reference(common, s, t, self.b.name(t), self.b.world[t][:3, :3]))
+
+    def _leaf_motions(self, xs: list[int]) -> list[np.ndarray]:
+        """Each part's own world motion, by placement and by canonical pose."""
+        out = []
+        for x in xs:
+            a, b = self.before[x], self.after[self.pairs[x]]
+            out.append(np.array(b.placement) @ np.linalg.inv(np.array(a.placement)))
+            out.append(np.array(b.pose) @ np.linalg.inv(np.array(a.pose)))
+        return out
+
+    def _common_motion(self, xs: list[int], candidates: list[np.ndarray]) -> np.ndarray | None:
+        """The first candidate motion that every part in xs fits, or None."""
+        return next((m for m in candidates if all(self._fits(m, x) for x in xs)), None)
+
+    def _fits(self, motion: np.ndarray, x: int) -> bool:
+        """Whether part x after is where `motion` takes it from before, within the move tolerances."""
+        a, b = _moved_by(motion, self.before[x]), self.after[self.pairs[x]]
+        distance, _, rotation = _motion(a, b, reshaped=bool(self.differences[x]))
+        return not _is_move(distance, rotation)
+
+
+def _moved_by(motion: np.ndarray, leaf: Leaf) -> Leaf:
+    """The leaf carried along by a world motion."""
+    pose = motion @ np.array(leaf.pose)
+    placement = motion @ np.array(leaf.placement)
+    return dataclasses.replace(leaf, pose=_tuple(pose), placement=_tuple(placement))
+
+
+def _relative_motion(reference: np.ndarray, motion: np.ndarray, point: np.ndarray) -> tuple[float, tuple | None, float]:
+    """Distance, world direction and rotation of `motion` beyond `reference`, measured at `point`."""
+    p = np.append(point, 1.0)
+    delta = (motion @ p)[:3] - (reference @ p)[:3]
+    distance = float(np.linalg.norm(delta))
+    direction = tuple(float(v) for v in delta / distance) if distance > MOVE_TOL_MM else None
+    rotation = rotation_angle_deg(reference[:3, :3].T @ motion[:3, :3])
+    return distance, direction, rotation
+
+
+def _tuple(matrix: np.ndarray) -> tuple[tuple[float, ...], ...]:
+    return tuple(tuple(float(v) for v in row) for row in matrix)
 
 
 def _geometry_detail(a: Leaf, b: Leaf, differences: list[str]) -> dict:

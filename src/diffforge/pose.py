@@ -45,7 +45,7 @@ def rotation_deg(pose_a, pose_b, d: Descriptors) -> float | None:
     signs = [(1, -1) if ambiguous else (1,) for ambiguous in d.axis_sign_ambiguous[:2]]
     best = 180.0
     for s0, s1 in itertools.product(*signs):
-        best = min(best, _angle(relative @ np.diag([s0, s1, s0 * s1])))
+        best = min(best, rotation_angle_deg(relative @ np.diag([s0, s1, s0 * s1])))
     return best
 
 
@@ -56,10 +56,10 @@ def placement_rotation_deg(placement_a, placement_b) -> float:
     the exported object, not derived from its shape.
     """
     ra, rb = np.asarray(placement_a)[:3, :3], np.asarray(placement_b)[:3, :3]
-    return _angle(ra.T @ rb)
+    return rotation_angle_deg(ra.T @ rb)
 
 
-def _angle(rotation: np.ndarray) -> float:
+def rotation_angle_deg(rotation: np.ndarray) -> float:
     """Rotation angle of a 3x3 rotation matrix, in degrees.
 
     atan2 of sine and cosine instead of arccos of the cosine alone, which

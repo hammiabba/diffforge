@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from fixtures.make_subassembly_cases import FILES, MOUNT, MOUNT_PARTS, ROOT
+from fixtures.make_subassembly_cases import BRACKET_MOVE, FILES, MOUNT, MOUNT_MOVE, MOUNT_PARTS, MOUNT_TURN_DEG, ROOT
 
 from diffforge.diff import diff, hierarchy, match_subassemblies
 from diffforge.ingest import load_assembly
@@ -116,6 +116,73 @@ def test_grouping_a_flat_export_is_one_restructured_record(repo):
 def test_same_grouping_is_not_restructured(repo):
     a, b = _commits(repo, "base", "mount_and_bracket_moved")
     assert "restructured" not in _kinds(diff(repo, a, b))
+
+
+# --- moved roll-up ----------------------------------------------------------------
+
+
+def _unit(v) -> tuple:
+    v = np.asarray(v, dtype=float)
+    return tuple(v / np.linalg.norm(v))
+
+
+def test_subassembly_moved_as_a_whole_is_exactly_one_moved_record(repo):
+    a, b = _commits(repo, "base", "mount_moved")
+    (record,) = diff(repo, a, b)
+    assert record.kind == "moved"
+    names_a = _names(repo, a)
+    assert names_a[record.before_ref] == MOUNT
+    detail = record.detail
+    assert detail["subassembly"]["name"] == MOUNT
+    assert sorted(names_a[i] for i in detail["subassembly"]["parts_before"]) == MOUNT_PARTS
+    assert detail["distance_mm"] == pytest.approx(np.linalg.norm(MOUNT_MOVE))
+    assert detail["direction"] == pytest.approx(_unit(MOUNT_MOVE))
+    assert detail["rotation_deg"] == pytest.approx(0.0, abs=1e-6)
+    assert detail["basis"] == "parts"
+    assert detail["relative_to"] is None
+
+
+def test_moving_a_subassembly_back_is_one_record_the_other_way(repo):
+    a, b = _commits(repo, "mount_moved", "base")
+    (record,) = diff(repo, a, b)
+    assert record.detail["subassembly"]["name"] == MOUNT
+    assert record.detail["direction"] == pytest.approx(tuple(-v for v in _unit(MOUNT_MOVE)))
+
+
+def test_subassembly_moved_and_one_child_moved_inside_it_is_two_records(repo):
+    a, b = _commits(repo, "base", "mount_and_bracket_moved")
+    records = diff(repo, a, b)
+    assert _kinds(records) == ["moved", "moved"]
+    (mount,) = [r for r in records if "subassembly" in r.detail]
+    (child,) = [r for r in records if "subassembly" not in r.detail]
+
+    assert mount.detail["subassembly"]["name"] == MOUNT
+    assert mount.detail["distance_mm"] == pytest.approx(np.linalg.norm(MOUNT_MOVE))
+    assert mount.detail["direction"] == pytest.approx(_unit(MOUNT_MOVE))
+    # The parts disagree, so the move is the mount's own placement change.
+    assert mount.detail["basis"] == "subassembly_frame"
+
+    assert _names(repo, b)[child.after_ref] == "bracket"
+    assert child.detail["distance_mm"] == pytest.approx(np.linalg.norm(BRACKET_MOVE))
+    # In the mount's axes, the bracket moved along its X, even though the
+    # mount is turned in the world.
+    assert child.detail["direction"] == pytest.approx(_unit(BRACKET_MOVE), abs=1e-9)
+    assert child.detail["relative_to"] == {"before": mount.before_ref, "after": mount.after_ref, "name": MOUNT}
+
+
+def test_child_moved_inside_a_still_subassembly_is_a_world_move(repo):
+    a, b = _commits(repo, "base", "bracket_moved")
+    (record,) = diff(repo, a, b)
+    assert _names(repo, b)[record.after_ref] == "bracket"
+    assert record.detail["relative_to"] is None
+    turn = np.radians(MOUNT_TURN_DEG)
+    world = np.array([[np.cos(turn), -np.sin(turn), 0], [np.sin(turn), np.cos(turn), 0], [0, 0, 1]]) @ BRACKET_MOVE
+    assert record.detail["direction"] == pytest.approx(_unit(world), abs=1e-9)
+
+
+def test_flattened_export_has_no_moved_or_geometry_records(repo):
+    a, b = _commits(repo, "base", "flattened")
+    assert not {"moved", "geometry_changed"} & set(_kinds(diff(repo, a, b)))
 
 
 # --- changelog snapshots ----------------------------------------------------------
