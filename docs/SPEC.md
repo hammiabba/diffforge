@@ -461,6 +461,34 @@ interference check, the APS Viewer, FastAPI.
   removed or moved, bolt added). The expected result of a clean merge is
   itself a variant (the union of both branches' changes), so a merged
   commit is checked by diffing it against that export: zero records.
+- **Combining.** `three_way(repo, base, ours, theirs)` diffs base -> ours
+  and base -> theirs and combines the records per base instance and per
+  attribute (moved, geometry_changed, renamed, material_changed):
+  - changed on one side only: applied;
+  - changed on both sides to the same value: applied once, from ours.
+    Same value means: two moves put the base part in the same place
+    (canonical poses, symmetry discounted, within MOVE_TOL_MM and
+    ROTATION_TOL_DEG); two reshapes give parts whose descriptors pass
+    `mismatches()` apart from face and edge counts; names and materials
+    are equal;
+  - changed on both sides to different values: a conflict;
+  - removed on one side and changed on the other: a conflict (kind
+    `removed`, delete/modify);
+  - removed on one side, untouched or removed on the other: removed.
+- **Building the merged tree.** A copy of the base. A changed node gets a
+  new local transform, relative to its base parent, that puts it where
+  the change says in world terms:
+  - a move is the side's motion beyond its reference (the side's motion
+    of the nearest base ancestor it moved, identity if none), applied to
+    the base placement. So a part moved on one branch keeps following
+    its subassembly if the other branch moves that;
+  - a reshape takes part_ref, canonical frame and definition-frame
+    placement from the side that made it (placement with that side's
+    enclosing moves taken out, since the parents apply them);
+  - moved on one side and reshaped on the other: the move is applied to
+    the reshaped part's placement;
+  - names and materials come from the side that changed them.
+  With any conflict, no tree is built.
 
 ## Manifest schema (what a commit stores)
 
