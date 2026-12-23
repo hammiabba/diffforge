@@ -1,5 +1,6 @@
 """Calibration harness: measure export noise against different-part distance."""
 
+import csv
 import dataclasses
 import json
 import shutil
@@ -17,6 +18,7 @@ from diffforge.calibrate import (
     measure,
     parse_name,
     pose_difference,
+    write_csv,
 )
 from diffforge.descriptors import GEOMETRY_FIELDS
 from fixtures.make_calibration_set import HERE as BUILT_IN
@@ -136,3 +138,25 @@ def test_pose_difference_sees_an_unrecorded_move(samples):
     forgotten = dataclasses.replace(b, motion=np.eye(4))
     (translation, _, _), (rotation, _, _) = pose_difference(a, forgotten)
     assert translation > 100 and rotation > 90
+
+
+def test_csv_columns_are_stable(measurements, tmp_path):
+    path = tmp_path / "calibration.csv"
+    write_csv(measurements, path)
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == ["kind", "field", "part_a", "source_a", "part_b", "source_b", "abs_diff", "rel_diff", "note"]
+    assert len(rows) == len(measurements) + 1
+
+
+def test_csv_round_trips_values_and_leaves_unmeasured_cells_empty(measurements, tmp_path):
+    path = tmp_path / "calibration.csv"
+    write_csv(measurements, path)
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    for m, row in zip(measurements, rows):
+        if np.isnan(m.abs_diff):
+            assert row["abs_diff"] == "" and row["note"]
+        else:
+            assert float(row["abs_diff"]) == m.abs_diff
+        assert (row["kind"], row["field"], row["part_a"], row["source_b"]) == (m.kind, m.field, m.part_a, m.source_b)

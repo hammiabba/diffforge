@@ -20,6 +20,7 @@ after removing the known motion.
 
 from __future__ import annotations
 
+import csv
 import itertools
 import json
 import math
@@ -47,6 +48,10 @@ AXIS_DEPENDENT = {"obb_dims", "centroid"}
 # Pose of two exports of one part, after removing their known motion.
 # Only measured within a part.
 POSE_FIELDS = ["pose_translation_mm", "pose_rotation_deg"]
+
+# Column order of the CSV. Scripts read it by these names, so it only grows
+# at the end.
+CSV_COLUMNS = ["kind", "field", "part_a", "source_a", "part_b", "source_b", "abs_diff", "rel_diff", "note"]
 
 
 @dataclass(frozen=True)
@@ -222,3 +227,19 @@ def _radii_difference(x: tuple[float, ...], y: tuple[float, ...]) -> tuple[float
             absolute = max(absolute, abs(r - nearest))
             relative = max(relative, abs(r - nearest) / max(r, nearest))
     return absolute, relative, ""
+
+
+def write_csv(measurements: list[Measurement], path: str | Path) -> None:
+    """One row per measurement. NaN (not measured) is written as an empty cell."""
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(CSV_COLUMNS)
+        for m in measurements:
+            writer.writerow([_cell(getattr(m, column)) for column in CSV_COLUMNS])
+
+
+def _cell(value) -> str:
+    if isinstance(value, float):
+        # repr keeps every digit, so a value read back is the value measured.
+        return "" if math.isnan(value) else repr(value)
+    return str(value)
