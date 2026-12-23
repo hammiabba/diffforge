@@ -304,6 +304,10 @@ calibration (D5), merge.
   ancestors; that raises instead of picking one, because a three-way
   merge result would depend on the pick. Phase 3 decides how merge
   handles it.
+- **CLI.** `diffforge branch` lists branches with `*` on the current
+  one; `diffforge branch <name>` creates one at the current tip;
+  `diffforge switch <name>`; `log [rev]` and `diff <a> <b>` take branch
+  names or commit id prefixes.
 
 ## Manifest schema (what a commit stores)
 

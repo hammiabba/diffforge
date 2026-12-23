@@ -123,3 +123,60 @@ def test_runs_as_a_program(workdir):
     assert result.returncode == 0, result.stderr
     result = subprocess.run([sys.executable, "-m", "diffforge.cli", "log"], env=env, capture_output=True, text=True)
     assert (result.returncode, result.stdout) == (0, "")
+
+
+# --- branches -----------------------------------------------------------------
+
+
+def _messages(log_output):
+    return [line.strip() for line in log_output.splitlines() if line.startswith("    ")]
+
+
+def test_branch_lists_branches_and_marks_the_current_one(workdir, capsys):
+    _run(capsys, "init")
+    _commit_id(capsys, DIFF["demo_a"], "a")
+    code, out, _ = _run(capsys, "branch", "variant")
+    assert code == 0
+    assert out.startswith("Created branch variant at ")
+    code, out, _ = _run(capsys, "branch")
+    assert (code, out) == (0, "* main\n  variant\n")
+
+
+def test_switch_commit_and_log_per_branch(workdir, capsys):
+    _run(capsys, "init")
+    _commit_id(capsys, DIFF["demo_a"], "base")
+    _run(capsys, "branch", "variant")
+    code, out, _ = _run(capsys, "switch", "variant")
+    assert (code, out) == (0, "Switched to branch variant\n")
+    _commit_id(capsys, DIFF["demo_b"], "on variant")
+    _, out, _ = _run(capsys, "branch")
+    assert out == "  main\n* variant\n"
+
+    assert _messages(_run(capsys, "log")[1]) == ["on variant", "base"]
+    assert _messages(_run(capsys, "log", "main")[1]) == ["base"]
+    assert _messages(_run(capsys, "log", "variant")[1]) == ["on variant", "base"]
+
+
+def test_diff_accepts_branch_names(workdir, capsys):
+    _run(capsys, "init")
+    _commit_id(capsys, DIFF["demo_a"], "a")
+    _run(capsys, "branch", "variant")
+    _run(capsys, "switch", "variant")
+    _commit_id(capsys, DIFF["demo_b"], "b")
+    code, out, _ = _run(capsys, "diff", "main", "variant")
+    assert code == 0
+    assert out == SNAPSHOT.read_text()
+
+
+def test_branch_errors_are_reported(workdir, capsys):
+    _run(capsys, "init")
+    code, _, err = _run(capsys, "branch", "variant")
+    assert (code, err) == (1, "diffforge: branch main has no commits yet\n")
+    _commit_id(capsys, DIFF["demo_a"], "a")
+    _run(capsys, "branch", "variant")
+    code, _, err = _run(capsys, "branch", "variant")
+    assert (code, err) == (1, "diffforge: branch already exists: variant\n")
+    code, _, err = _run(capsys, "switch", "nope")
+    assert (code, err) == (1, "diffforge: no branch named nope\n")
+    code, _, err = _run(capsys, "log", "nope")
+    assert (code, err) == (1, "diffforge: not a branch or commit id: 'nope'\n")

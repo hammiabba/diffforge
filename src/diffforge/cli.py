@@ -1,7 +1,7 @@
-"""Command line: diffforge init | commit <step> -m <msg> | log | diff <a> <b>.
+"""Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b>.
 
-Works on the repository in the current directory. Commit ids may be given
-as unique prefixes.
+Works on the repository in the current directory. Wherever a commit is
+named, a branch name or a unique commit id prefix is accepted.
 """
 
 from __future__ import annotations
@@ -26,11 +26,18 @@ def main(argv: list[str] | None = None) -> int:
     commit.add_argument("step", help="path to a STEP file")
     commit.add_argument("-m", "--message", required=True, help="commit message")
 
-    commands.add_parser("log", help="list commits, newest first")
+    branch = commands.add_parser("branch", help="list branches, or create one at the current commit")
+    branch.add_argument("name", nargs="?", help="name of the branch to create")
+
+    switch = commands.add_parser("switch", help="make another branch the current one")
+    switch.add_argument("name", help="branch name")
+
+    log = commands.add_parser("log", help="list commits, newest first")
+    log.add_argument("rev", nargs="?", help="branch or commit to start from (default: the current branch)")
 
     changes = commands.add_parser("diff", help="changelog between two commits")
-    changes.add_argument("a", help="earlier commit id or unique prefix")
-    changes.add_argument("b", help="later commit id or unique prefix")
+    changes.add_argument("a", help="earlier commit: branch name, commit id or unique prefix")
+    changes.add_argument("b", help="later commit: branch name, commit id or unique prefix")
 
     args = parser.parse_args(argv)
     try:
@@ -54,8 +61,26 @@ def _commit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _branch(args: argparse.Namespace) -> int:
+    repo = Repo(Path.cwd())
+    if args.name is None:
+        current = repo.current_branch()
+        for name in repo.branches():
+            print(f"{'*' if name == current else ' '} {name}")
+        return 0
+    commit_id = repo.branch(args.name)
+    print(f"Created branch {args.name} at {commit_id[:12]}")
+    return 0
+
+
+def _switch(args: argparse.Namespace) -> int:
+    Repo(Path.cwd()).switch(args.name)
+    print(f"Switched to branch {args.name}")
+    return 0
+
+
 def _log(args: argparse.Namespace) -> int:
-    for commit in Repo(Path.cwd()).log():
+    for commit in Repo(Path.cwd()).log(args.rev):
         print(f"commit {commit.id}")
         print(f"Author: {commit.author}")
         print(f"Date:   {commit.timestamp}")
@@ -72,7 +97,7 @@ def _diff(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"init": _init, "commit": _commit, "log": _log, "diff": _diff}
+COMMANDS = {"init": _init, "commit": _commit, "branch": _branch, "switch": _switch, "log": _log, "diff": _diff}
 
 
 if __name__ == "__main__":
