@@ -180,3 +180,19 @@ def test_branch_errors_are_reported(workdir, capsys):
     assert (code, err) == (1, "diffforge: no branch named nope\n")
     code, _, err = _run(capsys, "log", "nope")
     assert (code, err) == (1, "diffforge: not a branch or commit id: 'nope'\n")
+
+
+def test_calibrate_prints_the_report_and_writes_the_csv(workdir, capsys):
+    built_in = Path(__file__).parent / "fixtures" / "calibration"
+    code, out, err = _run(capsys, "calibrate", str(built_in), "--csv", "noise.csv")
+    assert code == 0, err
+    assert out.startswith("Calibration: 30 files, 5 parts")
+    assert "Flags: none" in out
+    header = (workdir / "noise.csv").read_text().splitlines()[0]
+    assert header == "kind,field,part_a,source_a,part_b,source_b,abs_diff,rel_diff,note"
+
+
+def test_calibrate_reports_a_bad_folder(workdir, capsys):
+    code, _, err = _run(capsys, "calibrate", str(workdir))
+    assert code == 1
+    assert "no STEP files" in err

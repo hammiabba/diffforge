@@ -1,7 +1,10 @@
 """Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b>.
 
-Works on the repository in the current directory. Wherever a commit is
-named, a branch name or a unique commit id prefix is accepted.
+These work on the repository in the current directory. Wherever a commit
+is named, a branch name or a unique commit id prefix is accepted.
+
+diffforge calibrate <dir> [--csv path] needs no repository: it measures
+descriptor noise in a folder of <part>-<source>.step files (D5).
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from diffforge import calibrate
 from diffforge.diff import diff
 from diffforge.match import leaves
 from diffforge.report import render
@@ -38,6 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     changes = commands.add_parser("diff", help="changelog between two commits")
     changes.add_argument("a", help="earlier commit: branch name, commit id or unique prefix")
     changes.add_argument("b", help="later commit: branch name, commit id or unique prefix")
+
+    measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")
+    measure.add_argument("dir", help="folder of STEP files named <part>-<source>.step")
+    measure.add_argument("--csv", default="calibration.csv", help="where to write every measurement (default: %(default)s)")
 
     args = parser.parse_args(argv)
     try:
@@ -97,7 +105,23 @@ def _diff(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"init": _init, "commit": _commit, "branch": _branch, "switch": _switch, "log": _log, "diff": _diff}
+def _calibrate(args: argparse.Namespace) -> int:
+    measurements = calibrate.measure(calibrate.load_samples(args.dir))
+    calibrate.write_csv(measurements, args.csv)
+    print(calibrate.render_report(measurements, calibrate.summarize(measurements)), end="")
+    print(f"\n{len(measurements)} measurements written to {args.csv}")
+    return 0
+
+
+COMMANDS = {
+    "init": _init,
+    "commit": _commit,
+    "branch": _branch,
+    "switch": _switch,
+    "log": _log,
+    "diff": _diff,
+    "calibrate": _calibrate,
+}
 
 
 if __name__ == "__main__":
