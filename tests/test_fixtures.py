@@ -28,7 +28,14 @@ import pytest
 from fixtures.step_header import GENERATED_ON
 
 FIXTURES = Path(__file__).parent / "fixtures"
-GENERATORS = ["make_parts", "make_drive_plate", "make_diff_cases", "make_match_cases", "make_subassembly_cases"]
+GENERATORS = [
+    "make_parts",
+    "make_drive_plate",
+    "make_diff_cases",
+    "make_match_cases",
+    "make_subassembly_cases",
+    "make_calibration_set",
+]
 # Exported from Fusion 360, not generated.
 NOT_GENERATED = {"test-part-fusion.step"}
 
@@ -58,7 +65,7 @@ def _regenerate(module: str, root: Path) -> Path:
     return out
 
 
-def _same_step(a: Path, b: Path) -> bool:
+def _same_tokens(a: Path, b: Path) -> bool:
     tokens_a, tokens_b = _TOKEN.findall(a.read_text()), _TOKEN.findall(b.read_text())
     if len(tokens_a) != len(tokens_b):
         return False
@@ -72,15 +79,15 @@ def _same_step(a: Path, b: Path) -> bool:
     return True
 
 
-def test_same_step_ignores_last_bit_noise_and_line_breaks(tmp_path):
+def test_same_tokens_ignores_last_bit_noise_and_line_breaks(tmp_path):
     a, b, c = tmp_path / "a.step", tmp_path / "b.step", tmp_path / "c.step"
     a.write_text("#1 = CARTESIAN_POINT('',(2.7,8.6E-17,\n  40.));\n")
     b.write_text("#1 = CARTESIAN_POINT('',(2.7,1.3E-16,40.));\n")
     c.write_text("#1 = CARTESIAN_POINT('',(2.7,1.E-03,40.));\n")
-    assert _same_step(a, b)
-    assert not _same_step(a, c)
+    assert _same_tokens(a, b)
+    assert not _same_tokens(a, c)
     c.write_text("#2 = CARTESIAN_POINT('',(2.7,8.6E-17,40.));\n")
-    assert not _same_step(a, c)
+    assert not _same_tokens(a, c)
 
 
 def _first_differences(committed: Path, regenerated: Path, limit: int = 12) -> str:
@@ -95,19 +102,29 @@ def regenerated(tmp_path_factory) -> dict[str, Path]:
     return {module: _regenerate(module, tmp_path_factory.mktemp(module)) for module in GENERATORS}
 
 
+def _outputs(out: Path) -> list[Path]:
+    """Everything a generator wrote, relative to its fixtures dir."""
+    return sorted(
+        p.relative_to(out)
+        for p in out.rglob("*")
+        if p.is_file() and p.suffix != ".py" and "__pycache__" not in p.parts
+    )
+
+
 @pytest.mark.parametrize("module", GENERATORS)
 def test_generator_reproduces_committed_files(module, regenerated):
-    written = sorted(regenerated[module].glob("*.step"))
-    assert written, f"{module} wrote no STEP files"
-    for path in written:
-        committed = FIXTURES / path.name
-        assert committed.exists(), f"{path.name} is generated but not committed"
-        same = path.read_bytes() == committed.read_bytes() if SAME_PLATFORM else _same_step(committed, path)
+    out = regenerated[module]
+    written = _outputs(out)
+    assert written, f"{module} wrote nothing"
+    for name in written:
+        path, committed = out / name, FIXTURES / name
+        assert committed.exists(), f"{name} is generated but not committed"
+        same = path.read_bytes() == committed.read_bytes() if SAME_PLATFORM else _same_tokens(committed, path)
         if not same:
-            pytest.fail(f"{path.name} differs from the committed file:\n{_first_differences(committed, path)}")
+            pytest.fail(f"{name} differs from the committed file:\n{_first_differences(committed, path)}")
 
 
 def test_every_committed_step_file_has_a_generator(regenerated):
-    generated = {p.name for out in regenerated.values() for p in out.glob("*.step")}
-    committed = {p.name for p in FIXTURES.glob("*.step")}
+    generated = {str(p) for out in regenerated.values() for p in _outputs(out) if p.suffix == ".step"}
+    committed = {str(p.relative_to(FIXTURES)) for p in FIXTURES.rglob("*.step")}
     assert committed - generated == NOT_GENERATED
