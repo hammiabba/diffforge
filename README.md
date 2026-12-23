@@ -25,16 +25,17 @@ DiffForge rebuilds part identity from geometry: it fingerprints each part
 with geometric descriptors, matches parts across versions with a global
 assignment, and reports per-attribute changes (moved, geometry changed,
 material changed, renamed, restructured, added, removed, ambiguous).
-Commits live on branches, and three-way merge is planned on top of that
-matching.
+Commits live on branches, and branches merge with a three-way merge per
+part and per attribute, built on that matching.
 
 ## Status
 
 Phase 1 (MVP) works: STEP ingestion, descriptors, content-addressed
 commits, matching, per-attribute diff, a text changelog, and a minimal
-CLI. Phase 2 so far adds branches, a merge base for the coming merge,
-subassembly roll-up in the diff, and a calibration harness that measures
-descriptor noise across exports. Merge is not built yet.
+CLI. Phase 2 so far adds branches, a merge base, subassembly roll-up in
+the diff, and a calibration harness that measures descriptor noise
+across exports. Phase 3 part A adds three-way merge with conflict
+detection and `diffforge merge`.
 
 ## Install
 
@@ -60,6 +61,7 @@ diffforge diff <a> <b>                  # changelog from a to b
 diffforge branch                        # list branches, * marks the current one
 diffforge branch <name>                 # new branch at the current commit
 diffforge switch <name>                 # commit onto another branch from now on
+diffforge merge <branch>                # merge a branch into the current one
 diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
 ```
 
@@ -150,6 +152,49 @@ also moved inside it is reported relative to it ("bracket: moved 3.0 mm
 parent subassembly changed, as when one exporter flattens what another
 groups, give one restructured line per regrouping and no moves.
 
+## How merging works
+
+`diffforge merge <branch>` finds the merge base of the current branch and
+`<branch>`. If `<branch>` is already in the current history it says so;
+if the current branch is behind, it fast-forwards. Otherwise it diffs the
+base against each branch and combines the two lists of changes per part
+and per attribute (moved, geometry, name, material):
+
+- A change on one branch only is applied. A part moved on one branch and
+  reshaped on the other ends up moved and reshaped.
+- The same change on both branches (within the diff's tolerances) is
+  applied once.
+- The same attribute changed differently on the two branches is a
+  conflict, and so is a part removed on one branch and changed on the
+  other.
+- Parts added on both branches are matched against each other: the same
+  part at the same place is added once, a match that differs is a
+  conflict, and the rest are all added.
+- A part the matcher could not identify (ambiguous) or whose grouping
+  changed on either branch (restructured) is a conflict.
+
+Moves are applied relative to the parent subassembly, so a part moved
+inside a subassembly on one branch follows the other branch's move of the
+whole subassembly. A clean merge is committed with two parents, the
+current branch first, so `log` keeps following the current branch:
+
+```
+$ diffforge merge hole
+[b5c67bc9c5b2] Merge hole into main
+```
+
+With conflicts nothing is written; the report shows each side's change
+in the changelog's words, and the command exits with 1:
+
+```
+$ diffforge merge other
+1 conflict; no merge commit written.
+
+  bracket: moved differently on the two branches
+    ours:   moved 5.0 mm +X
+    theirs: moved 6.0 mm +Y
+```
+
 ## Limitations
 
 - Moves of reshaped parts use the definition frame. When a part's shape
@@ -164,8 +209,19 @@ groups, give one restructured line per regrouping and no moves.
   calibration harness exists, but the built-in set is written and read
   by OpenCascade only, so it measures OCC-only noise; thresholds will be
   set from Fusion and Onshape re-exports.
-- Merge is not built yet. Branches can be created, switched and logged,
-  and their merge base found, but not merged.
+- Merge conflicts on any restructure. A branch that flattens or regroups
+  subassemblies can't be merged yet, even if the other branch did not
+  touch those parts.
+- The same part added at two different places on the two branches is a
+  conflict, not two new parts: identical parts are always paired by
+  position, and the pair then differs by a move.
+- A renamed subassembly keeps its base name in a merge. The diff reports
+  names of parts only, so a subassembly rename is not seen.
+- A criss-cross history (two branches that merged each other) has more
+  than one merge base. Merge refuses it rather than pick one.
+- A clean merge can still be physically wrong: one branch moves a
+  bracket, the other adds bolts through the old hole position. No
+  interference check is done yet.
 - Tree hashes are only comparable within one machine. The same file can
   hash differently on another platform, because float results land on
   different sides of a quantization step. The diff and matcher are what
