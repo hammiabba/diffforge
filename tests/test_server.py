@@ -8,9 +8,11 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from diffforge.diff import diff
 from diffforge.match import leaves
 from diffforge.server import create_app, resolve
 from diffforge.store import Repo
+from diffforge.view import instance_changes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -121,3 +123,57 @@ def test_an_unknown_commit_is_404(client, path):
     response = client.get(path)
     assert response.status_code == 404
     assert "detail" in response.json()
+
+
+def test_diff_gives_records_and_every_instance_with_its_kind(client, demo):
+    response = client.get("/api/diff", params={"a": "variant", "b": "main"})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["a"], body["b"]) == (demo["a"], demo["b"])
+    repo = demo["repo"]
+    records = diff(repo, demo["a"], demo["b"])
+    assert [(r["kind"], r["before_ref"], r["after_ref"]) for r in body["records"]] == [
+        (r.kind, r.before_ref, r.after_ref) for r in records
+    ]
+    assert all(set(r) == {"kind", "before_ref", "after_ref", "detail"} for r in body["records"])
+    for side, commit in (("before", demo["a"]), ("after", demo["b"])):
+        nodes = repo.read_tree(repo.read_commit(commit).tree).nodes
+        assert [i["id"] for i in body[side]] == [n.instance_id for n in nodes]
+        assert all(set(i) == {"id", "name", "parent", "part_ref", "material", "pose", "kind", "changes"} for i in body[side])
+
+
+def test_diff_kinds_match_the_diff_records(client, demo):
+    body = client.get("/api/diff", params={"a": demo["a"][:8], "b": demo["b"][:8]}).json()
+    repo = demo["repo"]
+    records = diff(repo, demo["a"], demo["b"])
+    trees = [repo.read_tree(repo.read_commit(c).tree) for c in (demo["a"], demo["b"])]
+    expected = instance_changes(records, *trees)
+    for side, found in zip(("before", "after"), expected):
+        assert {i["id"]: set(i["changes"]) for i in body[side] if i["changes"]} == found
+    # Every record shows on the instances it names.
+    before = {i["id"]: i for i in body["before"]}
+    after = {i["id"]: i for i in body["after"]}
+    for r in records:
+        if r.before_ref is not None:
+            assert r.kind in before[r.before_ref]["changes"]
+        if r.after_ref is not None:
+            assert r.kind in after[r.after_ref]["changes"]
+    # The demo's ground truth, by color.
+    kinds = lambda side: {i["name"]: i["kind"] for i in body[side] if i["part_ref"]}  # noqa: E731
+    assert kinds("before") == {"mount_plate": "geometry_changed", "bolt": "moved", "base": "renamed", "washer": "removed"}
+    assert kinds("after") == {"plate": "geometry_changed", "bolt_m5": "moved", "base_block": "renamed", "nut": "added"}
+
+
+def test_diff_of_a_commit_with_itself_is_all_unchanged(client):
+    body = client.get("/api/diff", params={"a": "main", "b": "main"}).json()
+    assert body["records"] == []
+    assert {i["kind"] for i in body["before"] + body["after"]} == {"unchanged"}
+
+
+@pytest.mark.parametrize("params", [{"a": "nope", "b": "main"}, {"a": "main", "b": "ffffffffffff"}])
+def test_diff_of_an_unknown_commit_is_404(client, params):
+    assert client.get("/api/diff", params=params).status_code == 404
+
+
+def test_diff_needs_both_commits(client):
+    assert client.get("/api/diff", params={"a": "main"}).status_code == 422

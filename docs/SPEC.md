@@ -689,6 +689,13 @@ through the API.
   part in the world, and stays visible in `changes`. This only reads the
   records; it decides nothing about what changed.
 
+- **GET /api/diff?a=&b=.** `{a, b, records, before, after}`. `a` and `b`
+  are full commit ids. `records` are the ChangeRecords of `diff(a, b)` in
+  its order, each `{kind, before_ref, after_ref, detail}` as in the
+  schema. `before` and `after` list every instance of each commit in the
+  `/api/commits` shape plus `changes` (sorted record kinds touching it)
+  and `kind` (its color kind). A missing parameter gives 422.
+
 ## Manifest schema (what a commit stores)
 
 ```

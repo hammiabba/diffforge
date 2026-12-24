@@ -17,9 +17,11 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, HTTPException
 
+from diffforge.diff import diff
 from diffforge.match import world_transforms
 from diffforge.model import Commit, Tree
 from diffforge.store import Repo
+from diffforge.view import color_kind, instance_changes
 
 HEX = re.compile(r"[0-9a-fA-F]+")
 
@@ -48,6 +50,24 @@ def create_app(path: str | Path) -> FastAPI:
         """One commit and every instance in its tree."""
         found = repo.read_commit(resolve(repo, rev))
         return {**commit_json(found, _branch_tips(repo)[found.id]), "instances": instances_json(repo.read_tree(found.tree))}
+
+    @app.get("/api/diff")
+    def changes(a: str, b: str) -> dict:
+        """The ChangeRecords from a to b, and every instance on both sides with the kind to color it by."""
+        id_a, id_b = resolve(repo, a), resolve(repo, b)
+        tree_a = repo.read_tree(repo.read_commit(id_a).tree)
+        tree_b = repo.read_tree(repo.read_commit(id_b).tree)
+        records = diff(repo, id_a, id_b)
+        before, after = instance_changes(records, tree_a, tree_b)
+        return {
+            "a": id_a,
+            "b": id_b,
+            "records": [
+                {"kind": r.kind, "before_ref": r.before_ref, "after_ref": r.after_ref, "detail": r.detail} for r in records
+            ],
+            "before": _with_kinds(instances_json(tree_a), before),
+            "after": _with_kinds(instances_json(tree_b), after),
+        }
 
     return app
 
@@ -108,4 +128,13 @@ def instances_json(tree: Tree) -> list[dict]:
                 "pose": pose.tolist(),
             }
         )
+    return out
+
+
+def _with_kinds(instances: list[dict], changes: dict[int, set[str]]) -> list[dict]:
+    """Instances with `changes` (every record kind touching them, sorted) and the color `kind`."""
+    out = []
+    for instance in instances:
+        found = changes.get(instance["id"], set())
+        out.append({**instance, "kind": color_kind(found), "changes": sorted(found)})
     return out
