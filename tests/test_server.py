@@ -3,10 +3,12 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from diffforge.match import leaves
 from diffforge.server import create_app, resolve
 from diffforge.store import Repo
 
@@ -76,3 +78,46 @@ def test_resolve_gives_400_for_an_ambiguous_prefix(tmp_path):
     with pytest.raises(HTTPException) as caught:
         resolve(repo, first)
     assert caught.value.status_code == 400
+
+
+def test_log_lists_every_branch_with_parents(client, demo):
+    response = client.get("/api/log")
+    assert response.status_code == 200
+    commits = response.json()["commits"]
+    assert [(c["id"], c["parents"], c["branches"]) for c in commits] == [
+        (demo["b"], [demo["a"]], ["main"]),
+        (demo["a"], [], ["variant"]),
+    ]
+    assert set(commits[0]) == {"id", "tree", "parents", "author", "timestamp", "message", "branches"}
+    assert (commits[0]["message"], commits[0]["author"]) == ("b", "Test <test@example.com>")
+
+
+@pytest.mark.parametrize("rev", ["main", "b-prefix", "b-full"])
+def test_commit_accepts_branch_names_and_prefixes(client, demo, rev):
+    rev = {"main": "main", "b-prefix": demo["b"][:8], "b-full": demo["b"]}[rev]
+    response = client.get(f"/api/commits/{rev}")
+    assert response.status_code == 200
+    assert response.json()["id"] == demo["b"]
+
+
+def test_commit_lists_its_instances_with_world_poses(client, demo):
+    body = client.get(f"/api/commits/{demo['a']}").json()
+    assert body["tree"] == demo["repo"].read_commit(demo["a"]).tree
+    instances = body["instances"]
+    assert [i["id"] for i in instances] == list(range(len(instances)))
+    assert set(instances[0]) == {"id", "name", "parent", "part_ref", "material", "pose"}
+    # A part's pose is the world pose of its canonical frame, as the matcher sees it.
+    by_id = {i["id"]: i for i in instances}
+    parts = leaves(demo["repo"], demo["a"])
+    assert parts and all(by_id[leaf.instance_id]["part_ref"] == leaf.part_ref for leaf in parts)
+    for leaf in parts:
+        assert np.allclose(by_id[leaf.instance_id]["pose"], leaf.pose)
+    roots = [i for i in instances if i["parent"] is None]
+    assert roots and all(i["part_ref"] is None for i in roots)
+
+
+@pytest.mark.parametrize("path", ["/api/commits/nope", "/api/commits/ffffffffffff"])
+def test_an_unknown_commit_is_404(client, path):
+    response = client.get(path)
+    assert response.status_code == 404
+    assert "detail" in response.json()

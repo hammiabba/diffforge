@@ -660,6 +660,21 @@ through the API.
 - **GET /api/branches.** `{"current": "main", "branches": [{"name",
   "commit"}]}`, sorted by name, `commit` the full tip id.
 
+- **GET /api/log.** `{"commits": [...]}`, `Repo.history()` order. Each
+  commit is `{id, tree, parents, author, timestamp, message, branches}`,
+  `branches` naming the branches whose tip it is (empty for most).
+- **GET /api/commits/{rev}.** One commit in that shape plus `instances`:
+  every node of its tree, depth-first, as `{id, name, parent, part_ref,
+  material, pose}`. `id` is the instance_id, stable within the commit
+  only. `pose` is a 4x4 world matrix in mm. For a part it places the
+  part's canonical frame (world transform x node frame), the frame its
+  mesh is served in; for a subassembly (`part_ref` null) it is the world
+  transform.
+  - Why not the definition frame: a PartRecord can be shared by exports
+    that drew the part along different axes, and its stored B-rep is in
+    whichever export's coordinates were written first. Only the
+    canonical frame is the same for every instance of a PartRecord.
+
 ## Manifest schema (what a commit stores)
 
 ```
