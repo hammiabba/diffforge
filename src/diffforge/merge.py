@@ -52,7 +52,8 @@ class Conflict:
 
     # An attribute from ATTRIBUTES; "removed": removed on one side,
     # changed on the other; "added": added on both sides, differently;
-    # "ambiguous" or "restructured": a record of that kind on one side.
+    # "ambiguous" or "restructured": a record of that kind on one side;
+    # "inconsistent": the diffs the merge works from contradict each other.
     kind: str
     # instance_id in the base (for restructured, the old parent's); None for
     # an addition, or a part regrouped from the top level.
@@ -62,6 +63,8 @@ class Conflict:
     # For "added": how theirs' part differs from ours' (refs: ours' and
     # theirs' instance_ids), as diff records.
     differences: tuple[ChangeRecord, ...] = ()
+    # For "inconsistent": what contradicts what, in words.
+    message: str = ""
 
 
 @dataclass(frozen=True)
@@ -246,6 +249,65 @@ def _same_place(a: Leaf, b: Leaf) -> bool:
     return not _is_move(distance, rotation)
 
 
+def _inconsistencies(ours: _Side, theirs: _Side) -> list[Conflict]:
+    """Contradictions in or between the two diffs, as "inconsistent" conflicts.
+
+    Both diffs must start from the same base parts. Within each, every
+    base part has exactly one fate (matched, removed or ambiguous), every
+    part on that side exactly one claim (matched, added or ambiguous), and
+    each attribute record points at the part the matching paired it with.
+    The diff builds these from one matching, so a failure means a bug or
+    tampered input, which must stop the merge rather than spread into it.
+    """
+    problems = []
+    if {x: leaf.part_ref for x, leaf in ours.c.before.items()} != {x: leaf.part_ref for x, leaf in theirs.c.before.items()}:
+        problems.append(Conflict("inconsistent", None, message="the two diffs do not start from the same base parts"))
+    for label, side in (("ours", ours), ("theirs", theirs)):
+        problems += _side_inconsistencies(label, side)
+    return problems
+
+
+def _side_inconsistencies(label: str, side: _Side) -> list[Conflict]:
+    c = side.c
+    fates: dict[int, list[str]] = defaultdict(list)  # base part -> what this diff says became of it
+    claims: dict[int, list[str]] = defaultdict(list)  # this side's part -> what this diff says it is
+    partner = {}
+    for p in c.matching.matched:
+        fates[p.before].append(f"matched to {c.tree_b.name(p.after)}")
+        claims[p.after].append(f"matched to base {c.tree_a.name(p.before)}")
+        partner[p.before] = p.after
+    for r in c.records:
+        if r.kind == "removed":
+            fates[r.before_ref].append("removed")
+        elif r.kind == "added":
+            claims[r.after_ref].append("added")
+    # The diff gives one ambiguous record per untrusted pair of a tie;
+    # side.unidentified holds each tie once.
+    for (kind, *_), records in side.unidentified.items():
+        if kind == "ambiguous" and "subassembly" not in records[0].detail:
+            for x in records[0].detail["candidates_before"]:
+                fates[x].append("ambiguous")
+            for y in records[0].detail["candidates_after"]:
+                claims[y].append("ambiguous")
+
+    problems = []
+    for x in sorted(c.before):
+        if len(fates[x]) != 1:
+            what = " and ".join(fates[x]) or "neither matched, removed nor ambiguous"
+            problems.append(Conflict("inconsistent", x, message=f"{label}: base part {c.tree_a.name(x)} is {what}"))
+    for y in sorted(c.after):
+        if len(claims[y]) != 1:
+            what = " and ".join(claims[y]) or "neither matched, added nor ambiguous"
+            problems.append(Conflict("inconsistent", None, message=f"{label}: {c.tree_b.name(y)} is {what}"))
+    for r in c.records:
+        if r.kind in ATTRIBUTES:
+            pairs = c.subassemblies.pairs if "subassembly" in r.detail else partner
+            if pairs.get(r.before_ref) != r.after_ref:
+                message = f"{label}: the {r.kind} record for base {c.tree_a.name(r.before_ref)} points at another part than its match"
+                problems.append(Conflict("inconsistent", r.before_ref, message=message))
+    return problems
+
+
 @dataclass
 class _Draft:
     """A node of the merged tree while it is being built."""
@@ -278,6 +340,11 @@ class _Merge:
         self.created: dict[tuple[str, int], int] = {}
 
     def outcome(self) -> MergeOutcome:
+        # Everything below trusts the two matchings; if they contradict
+        # each other, no result built from them can be trusted either.
+        problems = _inconsistencies(self.ours, self.theirs)
+        if problems:
+            return MergeOutcome((), (), tuple(problems))
         for side in self.sides:
             for (kind, *_), records in side.unidentified.items():
                 ours, theirs = (records, []) if side is self.ours else ([], records)

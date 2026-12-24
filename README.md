@@ -174,6 +174,9 @@ and per attribute (moved, geometry, name, material):
   all added.
 - A part the matcher could not identify (ambiguous) or whose grouping
   changed on either branch (restructured) is a conflict.
+- Before combining anything, the two diffs are checked for contradictions
+  (a part claimed as both matched and added, a base part with no
+  outcome). Any contradiction stops the merge with a message.
 
 Subassemblies merge the same way: a move or rename on one branch is
 applied, and two different moves or names conflict.

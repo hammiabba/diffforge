@@ -560,6 +560,26 @@ interference check, the APS Viewer, FastAPI.
   does. With conflicts it prints the conflict report and exits 1; a
   refused merge (criss-cross, unrelated) prints the reason and exits 1.
 
+## Phase 3, part B: consistency, resolution, interference
+
+Built on part A. Not in part B: merging one-sided restructures, the APS
+Viewer, FastAPI.
+
+- **Matching consistency.** Before anything is merged, the two diffs
+  (base -> ours, base -> theirs) are checked against each other and
+  against their own matchings. Both must start from the same base parts
+  (instance ids and part_refs). In each, every base part has exactly one
+  fate (matched, removed, or a candidate of an ambiguous record), every
+  part on that side exactly one claim (matched, added, or an ambiguous
+  candidate), and each attribute record's after_ref is the partner the
+  matching (or, for a subassembly record, the subassembly matching) gave
+  its before_ref. The diff builds all of this from one matching, so a
+  failure means a bug or tampered input. Each failure is a conflict of
+  kind `inconsistent` with a message naming the part and the
+  contradiction ("theirs: pin is matched to base pin and added"), and
+  the merge stops there: nothing else is combined and nothing written.
+  The conflict report prints it as "matching is inconsistent: <message>".
+
 ## Manifest schema (what a commit stores)
 
 ```

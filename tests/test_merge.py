@@ -1,5 +1,6 @@
-"""Three-way merge (Phase 3, part A): fixtures, the merge engine, history cases."""
+"""Three-way merge (Phase 3): fixtures, the merge engine, history cases, consistency."""
 
+import dataclasses
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -8,9 +9,11 @@ from fixtures.make_merge_cases import ADDED_BOLT, ADDED_BOLT_AT, ADDED_BOLT_ELSE
 from fixtures.make_subassembly_cases import FILES as SUB
 from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, MOUNT_RENAMED, WRAPPER
 
-from diffforge.diff import diff
+import diffforge.merge
+from diffforge.diff import compare, diff
 from diffforge.match import leaves
 from diffforge.merge import merge, three_way
+from diffforge.model import ChangeRecord
 from diffforge.report import render_conflicts
 from diffforge.store import Repo
 
@@ -311,6 +314,69 @@ def test_a_subassembly_tie_is_a_conflict(repo):
     assert conflict.kind == "ambiguous"
     (record,) = conflict.ours
     assert [_base_names(repo, ours_id)[i] for i in record.detail["candidates_after"]] == [WRAPPER, MOUNT]
+
+
+# --- matching consistency -----------------------------------------------------------
+
+
+def _tamper(monkeypatch, commit_id: str, change) -> None:
+    """Make the merge's diff from the base to `commit_id` go through `change` first."""
+
+    def tampered(repo, a, b):
+        comparison = compare(repo, a, b)
+        return change(comparison) if b == commit_id else comparison
+
+    monkeypatch.setattr(diffforge.merge, "compare", tampered)
+
+
+def _claim_pin_as_added(c):
+    """The diff also calls the base pin's partner an addition: matched and added at once."""
+    (y,) = [p.after for p in c.matching.matched if c.after[p.after].name == "pin"]
+    return dataclasses.replace(c, records=[*c.records, ChangeRecord("added", None, y, {"name": "pin"})])
+
+
+def _lose_the_washer(c):
+    """The diff drops its removed record: the base washer has no fate at all."""
+    return dataclasses.replace(c, records=[r for r in c.records if r.kind != "removed"])
+
+
+def test_a_part_claimed_as_both_matched_and_added_is_a_conflict(repo, monkeypatch):
+    base, ours_id, theirs_id = _fork(repo, "bracket_moved", "bolt_added")
+    _tamper(monkeypatch, theirs_id, _claim_pin_as_added)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "inconsistent"
+    assert conflict.message == "theirs: pin is matched to base pin and added"
+
+
+def test_a_base_part_with_no_fate_is_a_conflict(repo, monkeypatch):
+    base, ours_id, theirs_id = _fork(repo, "washer_removed", "bolt_added")
+    _tamper(monkeypatch, ours_id, _lose_the_washer)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "inconsistent"
+    assert conflict.message == "ours: base part washer is neither matched, removed nor ambiguous"
+
+
+def test_an_inconsistent_matching_writes_no_commit(repo, monkeypatch):
+    _, ours_id, theirs_id = _fork(repo, "bracket_moved", "bolt_added")
+    _tamper(monkeypatch, theirs_id, _claim_pin_as_added)
+    objects = _objects(repo)
+    result = merge(repo, "theirs")
+    assert (result.status, result.commit) == ("conflicts", None)
+    assert [c.kind for c in result.conflicts] == ["inconsistent"]
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects
+
+
+def test_report_shows_an_inconsistent_matching(repo, monkeypatch):
+    base, ours_id, theirs_id = _fork(repo, "bracket_moved", "bolt_added")
+    _tamper(monkeypatch, theirs_id, _claim_pin_as_added)
+    conflicts = list(three_way(repo, base, ours_id, theirs_id).conflicts)
+    text = render_conflicts(conflicts, leaves(repo, base), leaves(repo, ours_id), leaves(repo, theirs_id), _base_names(repo, base))
+    assert text == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  matching is inconsistent: theirs: pin is matched to base pin and added\n"
+    )
 
 
 # --- merge(): history cases and the merge commit -------------------------------

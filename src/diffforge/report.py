@@ -99,6 +99,10 @@ def render_conflicts(
     leaves = {"base": {leaf.instance_id: leaf for leaf in base}, "ours": {leaf.instance_id: leaf for leaf in ours}}
     blocks = []
     for c in conflicts:
+        if c.kind == "inconsistent":
+            # Not a disagreement between the branches: the message says what is wrong.
+            blocks.append([f"matching is inconsistent: {c.message}"])
+            continue
         lines = [f"{_conflict_label(c, labels, base_names)}: {CONFLICT_HEADINGS[c.kind]}"]
         for side, records in (("ours", c.ours), ("theirs", c.theirs)):
             if records:
