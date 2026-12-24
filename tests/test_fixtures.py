@@ -35,6 +35,7 @@ GENERATORS = [
     "make_match_cases",
     "make_subassembly_cases",
     "make_merge_cases",
+    "make_interference_cases",
     "make_calibration_set",
 ]
 # Exported from Fusion 360, not generated.

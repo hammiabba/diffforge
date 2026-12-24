@@ -246,9 +246,10 @@ Those stay conflicts, and nothing is written.
 A clean merge can still be physically wrong: one branch moves a bracket
 over a hole, the other puts a bolt in that hole. After committing a
 merge, DiffForge boxes every part (its oriented bounding box, placed in
-the assembly), finds pairs whose boxes overlap in the merge but on
-neither branch, intersects those exactly, and warns about the ones that
-share volume. Warnings do not block the commit:
+the assembly), intersects every pair whose boxes overlap in the merge,
+and warns when a pair shares more volume in the merge than on either
+branch. A bolt in its hole shares nothing, so a merge that pushes it
+into the plate is caught. Warnings do not block the commit:
 
 ```
 $ diffforge merge bolts
@@ -276,11 +277,13 @@ warning: bolt_3 and bracket interfere: they share 269.4 mm³ in the merge but ov
 - A criss-cross history (two branches that merged each other) has more
   than one merge base. Merge refuses it rather than pick one.
 - The interference check finds candidates with boxes, so it only looks
-  at pairs whose boxes overlap in the merge but on neither branch. Those
-  are intersected exactly, so parts that only touch give no warning. A
-  pair whose boxes already overlapped on a branch (a bracket standing on
-  a plate tilts its box into it) is skipped, even if the merge pushes
-  the parts into each other.
+  at pairs whose boxes overlap in the merge. Those are intersected
+  exactly, on the merge and on each branch where their boxes overlap
+  too, and a pair is reported only when the merge shares more volume
+  than either branch. Parts that only touch, or a bolt in its hole, give
+  no warning. Each pair whose boxes overlap costs an exact boolean
+  intersection, which is fine for tens of parts but will be slow for
+  large assemblies.
 - Tree hashes are only comparable within one machine. The same file can
   hash differently on another platform, because float results land on
   different sides of a quantization step. The diff and matcher are what

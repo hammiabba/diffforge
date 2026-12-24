@@ -11,6 +11,7 @@ from fixtures.make_merge_cases import FILES as MERGE
 
 import diffforge.cli
 from diffforge.cli import main
+from diffforge.interference import Interference
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
 SRC = Path(__file__).parent.parent / "src"
@@ -246,6 +247,15 @@ def test_merge_warns_about_parts_it_puts_into_each_other(workdir, capsys):
     assert out.endswith(
         "] Merge variant into main\n"
         "warning: bolt_3 and bracket interfere: they share 269.4 mm³ in the merge but overlapped on neither branch\n"
+    )
+
+
+def test_a_warning_names_the_volume_a_branch_already_shared():
+    # The same pair already sharing volume on a branch is reported only for what the merge adds.
+    line = diffforge.cli._interference_line(Interference(("bolt_1", "plate"), 300.0, 226.2))
+    assert line == (
+        "warning: bolt_1 and plate interfere: they share 300.0 mm³ in the merge,"
+        " more than the 226.2 mm³ they share on either branch"
     )
 
 

@@ -20,6 +20,7 @@ import uvicorn
 
 from diffforge import calibrate
 from diffforge.diff import diff
+from diffforge.interference import INTERFERENCE_MIN_VOLUME_MM3, Interference
 from diffforge.match import leaves
 from diffforge.merge import Take, merge
 from diffforge.report import render, render_conflicts
@@ -126,6 +127,14 @@ def _diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _interference_line(interference: Interference) -> str:
+    a, b = interference.parts
+    line = f"warning: {a} and {b} interfere: they share {interference.volume_mm3:.1f} mm³ in the merge"
+    if interference.branch_volume_mm3 > INTERFERENCE_MIN_VOLUME_MM3:
+        return line + f", more than the {interference.branch_volume_mm3:.1f} mm³ they share on either branch"
+    return line + " but overlapped on neither branch"
+
+
 def _merge(args: argparse.Namespace) -> int:
     repo = Repo(Path.cwd())
     ours = repo.head()
@@ -137,11 +146,7 @@ def _merge(args: argparse.Namespace) -> int:
     elif result.status == "merged":
         print(f"[{result.commit[:12]}] {repo.read_commit(result.commit).message}")
         for interference in result.interferences:
-            a, b = interference.parts
-            print(
-                f"warning: {a} and {b} interfere: they share {interference.volume_mm3:.1f} mm³ in the merge"
-                " but overlapped on neither branch"
-            )
+            print(_interference_line(interference))
     else:
         base, theirs = result.base, repo.resolve(args.branch)
         names = {n.instance_id: n.name for n in repo.read_tree(repo.read_commit(base).tree).nodes}

@@ -5,8 +5,9 @@ into the place where the other adds a bolt. Boxes find the candidates
 cheaply: each part is boxed in its principal-axis frame, with the
 oriented box the descriptors already measure, placed by the part's world
 pose. Boxes also overlap where parts only touch or come close, so each
-candidate pair of a merge is then intersected exactly from the stored
-B-reps, and only a shared volume above a threshold is reported.
+candidate pair is then intersected exactly from the stored B-reps, and
+only volume the merge adds beyond what the parts shared on either branch
+is reported.
 """
 
 from __future__ import annotations
@@ -127,10 +128,11 @@ def common_volume(a: TopoDS_Shape, b: TopoDS_Shape) -> float:
 
 @dataclass(frozen=True)
 class Interference:
-    """Two parts of a merge that share volume, where their boxes did not overlap on either branch."""
+    """Two parts of a merge that share more volume than they did on either branch."""
 
     parts: tuple[str, str]  # their names in the merge, sorted
     volume_mm3: float  # the volume they share in the merge
+    branch_volume_mm3: float = 0.0  # the most they share on one branch
 
 
 def new_interferences(
@@ -140,29 +142,36 @@ def new_interferences(
     ours: list[Leaf],
     theirs: list[Leaf],
 ) -> list[Interference]:
-    """Overlaps the merge made: pairs that interfere in `merged` but overlapped in neither parent.
+    """Overlaps the merge made: pairs that share more volume in `merged` than in either parent.
 
     origins[i] is merged instance i's instance in ours and in theirs (None
-    where that side lacks it). A pair is excused when both parts exist on
-    one branch and their boxes overlap there too: two parts that touched
-    before the merge, or that the branch itself put into each other, are
-    not news. A pair left over is intersected exactly, and reported only
-    when the shared volume is above INTERFERENCE_MIN_VOLUME_MM3, so boxes
-    that overlap where parts merely touch give no warning.
+    where that side lacks it). Every pair whose boxes overlap in the merge
+    is intersected exactly. On a branch the pair shares nothing when one
+    part is missing there or their boxes do not overlap there; otherwise
+    it is intersected exactly too, since boxes overlap where parts only
+    touch or a bolt sits in its hole. A pair is reported when the merge
+    volume exceeds the larger branch volume by more than
+    INTERFERENCE_MIN_VOLUME_MM3, so parts that already touched, or that a
+    branch itself put into each other, are not news, while a bolt the
+    merge pushes out of its hole into the plate is.
     """
     by_id = {leaf.instance_id: leaf for leaf in merged}
-    names = {leaf.instance_id: leaf.name for leaf in merged}
-    before = (overlapping_pairs(ours), overlapping_pairs(theirs))
+    sides = (ours, theirs)
+    side_by_id = tuple({leaf.instance_id: leaf for leaf in side} for side in sides)
+    before = tuple(overlapping_pairs(side) for side in sides)
     found = []
     for p, q in sorted(overlapping_pairs(merged)):
-        excused = False
-        for side, pairs in enumerate(before):
-            a, b = origins[p][side], origins[q][side]
-            if a is not None and b is not None and (min(a, b), max(a, b)) in pairs:
-                excused = True
-        if excused:
-            continue
         volume = common_volume(placed_shape(repo, by_id[p]), placed_shape(repo, by_id[q]))
-        if volume > INTERFERENCE_MIN_VOLUME_MM3:
-            found.append(Interference(tuple(sorted((names[p], names[q]))), volume))
+        if volume <= INTERFERENCE_MIN_VOLUME_MM3:
+            continue  # no branch can share less than nothing
+        branch_volume = 0.0
+        for side in range(2):
+            a, b = origins[p][side], origins[q][side]
+            if a is None or b is None or (min(a, b), max(a, b)) not in before[side]:
+                continue
+            leaf_a, leaf_b = side_by_id[side][a], side_by_id[side][b]
+            branch_volume = max(branch_volume, common_volume(placed_shape(repo, leaf_a), placed_shape(repo, leaf_b)))
+        if volume > branch_volume + INTERFERENCE_MIN_VOLUME_MM3:
+            names = tuple(sorted((by_id[p].name, by_id[q].name)))
+            found.append(Interference(names, volume, branch_volume))
     return sorted(found, key=lambda i: i.parts)

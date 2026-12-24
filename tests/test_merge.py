@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+from fixtures.make_interference_cases import FILES as HOLES
+from fixtures.make_interference_cases import PLATE_SIZE, SHAFT_RADIUS
 from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_merge_cases import (
     ADDED_BOLT,
@@ -590,6 +592,29 @@ def test_a_resolved_merge_is_checked_too(repo):
     result = merge(repo, "theirs", Take("ours"))
     assert (result.status, [r.part for r in result.resolved]) == ("merged", ["bracket"])
     assert [i.parts for i in result.interferences] == [("bolt_3", "bracket")]
+
+
+def test_a_bolt_the_merge_pushes_out_of_its_hole_into_the_plate_is_one_warning(repo):
+    # Ours moves bolt_1 into the empty middle hole; theirs fills that hole.
+    # Both bolts sit in clearance holes on every branch, so their boxes
+    # overlap the plate's while they share no volume with it. Only bolt_1
+    # ends up in solid plate, and only in the merge; bolt_2 is untouched.
+    _fork(repo, "bolt_moved", "hole_filled", files=HOLES)
+    result = merge(repo, "theirs")
+    assert (result.status, result.conflicts) == ("merged", ())
+    assert [i.parts for i in result.interferences] == [("bolt_1", "plate")]
+    shaft_in_plate = np.pi * SHAFT_RADIUS**2 * PLATE_SIZE[2]
+    assert result.interferences[0].volume_mm3 == pytest.approx(shaft_in_plate, rel=1e-6)
+    assert result.interferences[0].branch_volume_mm3 == 0.0
+
+
+def test_bolts_left_in_their_holes_give_no_warning(repo):
+    # Theirs fills the empty middle hole and ours renames bolt_2: each
+    # bolt's box still overlaps the plate's in the merge, but neither
+    # bolt shares volume with it.
+    _fork(repo, "bolt_renamed", "hole_filled", files=HOLES)
+    result = merge(repo, "theirs")
+    assert (result.status, result.interferences) == ("merged", ())
 
 
 # --- conflict report --------------------------------------------------------------

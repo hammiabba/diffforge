@@ -130,7 +130,7 @@ class MergeResult:
     base: str  # the merge base
     conflicts: tuple[Conflict, ...] = ()  # left unresolved
     resolved: tuple[Resolution, ...] = ()
-    # Parts that share volume in the merge but overlapped on neither branch: warnings, not conflicts.
+    # Parts that share more volume in the merge than on either branch: warnings, not conflicts.
     interferences: tuple[Interference, ...] = ()
 
 
