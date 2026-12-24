@@ -22,7 +22,20 @@ UNCHANGED = "unchanged"
 
 
 def instance_changes(records: list[ChangeRecord], tree_a: Tree, tree_b: Tree) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
-    """Kinds of the records touching each instance, before (in A) and after (in B).
+    """Kinds of the records touching each instance, before (in A) and after (in B)."""
+    before: dict[int, set[str]] = defaultdict(set)
+    after: dict[int, set[str]] = defaultdict(set)
+    for record in records:
+        touched_before, touched_after = touched(record, tree_a, tree_b)
+        for i in touched_before:
+            before[i].add(record.kind)
+        for i in touched_after:
+            after[i].add(record.kind)
+    return dict(before), dict(after)
+
+
+def touched(record: ChangeRecord, tree_a: Tree, tree_b: Tree) -> tuple[set[int], set[int]]:
+    """The instances one record touches in A and in B.
 
     - A record touches its before_ref in A and its after_ref in B.
     - A moved subassembly moves everything below it, which gets no record
@@ -31,25 +44,18 @@ def instance_changes(records: list[ChangeRecord], tree_a: Tree, tree_b: Tree) ->
       the matcher's pick.
     - A restructured record touches both parents and the regrouped parts.
     """
-    before: dict[int, set[str]] = defaultdict(set)
-    after: dict[int, set[str]] = defaultdict(set)
-    for record in records:
-        touched_before = {record.before_ref} - {None}
-        touched_after = {record.after_ref} - {None}
-        if record.kind == "moved" and "subassembly" in record.detail:
-            touched_before |= _descendants(tree_a, record.before_ref)
-            touched_after |= _descendants(tree_b, record.after_ref)
-        elif record.kind == "ambiguous":
-            touched_before |= set(record.detail["candidates_before"])
-            touched_after |= set(record.detail["candidates_after"])
-        elif record.kind == "restructured":
-            touched_before |= set(record.detail["parts_before"])
-            touched_after |= set(record.detail["parts_after"])
-        for i in touched_before:
-            before[i].add(record.kind)
-        for i in touched_after:
-            after[i].add(record.kind)
-    return dict(before), dict(after)
+    touched_before = {record.before_ref} - {None}
+    touched_after = {record.after_ref} - {None}
+    if record.kind == "moved" and "subassembly" in record.detail:
+        touched_before |= _descendants(tree_a, record.before_ref)
+        touched_after |= _descendants(tree_b, record.after_ref)
+    elif record.kind == "ambiguous":
+        touched_before |= set(record.detail["candidates_before"])
+        touched_after |= set(record.detail["candidates_after"])
+    elif record.kind == "restructured":
+        touched_before |= set(record.detail["parts_before"])
+        touched_after |= set(record.detail["parts_after"])
+    return touched_before, touched_after
 
 
 def color_kind(changes: set[str]) -> str:

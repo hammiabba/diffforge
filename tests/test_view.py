@@ -11,7 +11,7 @@ from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS
 from diffforge.diff import diff
 from diffforge.model import ChangeRecord
 from diffforge.store import Repo
-from diffforge.view import COLOR_ORDER, color_kind, instance_changes
+from diffforge.view import COLOR_ORDER, color_kind, instance_changes, touched
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -94,3 +94,14 @@ def test_records_touch_only_their_own_side():
     # Trees are only read for moved subassemblies, so none are needed here.
     before, after = instance_changes([ChangeRecord("removed", 3, None, {"name": "x"})], None, None)
     assert (before, after) == ({3: {"removed"}}, {})
+
+
+def test_a_subassembly_move_touches_the_subassembly_and_its_parts(repo):
+    # One record, so the changelog line for it can point at every part it moved.
+    ia, ib = repo.commit(SUB["base"], "a").id, repo.commit(SUB["mount_moved"], "b").id
+    tree_a = repo.read_tree(repo.read_commit(ia).tree)
+    tree_b = repo.read_tree(repo.read_commit(ib).tree)
+    (record,) = diff(repo, ia, ib)
+    before, after = touched(record, tree_a, tree_b)
+    assert {tree_a.nodes[i].name for i in before} == {MOUNT, *MOUNT_PARTS}
+    assert {tree_b.nodes[i].name for i in after} == {MOUNT, *MOUNT_PARTS}
