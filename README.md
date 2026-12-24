@@ -99,7 +99,7 @@ and nothing is written except a mesh cache in `.diffforge/cache/`:
 GET /api/branches                  branch tips and the current branch
 GET /api/log                       every commit with parents, for a graph
 GET /api/commits/<rev>             one commit and its instances, with world poses
-GET /api/diff?a=<rev>&b=<rev>      change records, and every instance with a color kind
+GET /api/diff?a=<rev>&b=<rev>      change records, changelog lines, every instance with a color kind
 GET /api/parts/<part_ref>/mesh     a part's triangles in its principal-axis frame
 ```
 

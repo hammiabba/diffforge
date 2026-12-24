@@ -18,11 +18,12 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Response
 
 from diffforge.diff import diff
-from diffforge.match import world_transforms
+from diffforge.match import leaves, world_transforms
 from diffforge.mesh import cached_mesh
-from diffforge.model import Commit, Tree
+from diffforge.model import ChangeRecord, Commit, Tree
+from diffforge.report import changelog
 from diffforge.store import Repo
-from diffforge.view import color_kind, instance_changes
+from diffforge.view import color_kind, instance_changes, touched
 
 HEX = re.compile(r"[0-9a-fA-F]+")
 # A PartRecord's fingerprint_id: a sha256. Checked before the id is used
@@ -71,6 +72,7 @@ def create_app(path: str | Path) -> FastAPI:
             ],
             "before": _with_kinds(instances_json(tree_a), before),
             "after": _with_kinds(instances_json(tree_b), after),
+            "changelog": changelog_json(records, repo, id_a, id_b, tree_a, tree_b),
         }
 
     @app.get("/api/parts/{part_ref}/mesh")
@@ -145,6 +147,24 @@ def instances_json(tree: Tree) -> list[dict]:
             }
         )
     return out
+
+
+def changelog_json(records: list[ChangeRecord], repo: Repo, a: str, b: str, tree_a: Tree, tree_b: Tree) -> dict:
+    """The text report's summary and lines, each line with the instances its records touch on each side."""
+    log = changelog(records, leaves(repo, a), leaves(repo, b))
+    sections = []
+    for section in log.sections:
+        lines = []
+        for line in section.lines:
+            before: set[int] = set()
+            after: set[int] = set()
+            for record in line.records:
+                touched_before, touched_after = touched(record, tree_a, tree_b)
+                before |= touched_before
+                after |= touched_after
+            lines.append({"text": line.text, "before": sorted(before), "after": sorted(after)})
+        sections.append({"kind": section.kind, "heading": section.heading, "lines": lines})
+    return {"summary": log.summary, "sections": sections}
 
 
 def _with_kinds(instances: list[dict], changes: dict[int, set[str]]) -> list[dict]:

@@ -733,6 +733,23 @@ through the API.
   current directory with uvicorn, bound to 127.0.0.1: the API has no
   authentication, so it is not offered to the network.
 
+## Phase 2, part C2: viewer frontend
+
+A browser viewer over the C1 API, in `web/`: React and three.js,
+TypeScript, built with Vite. Read-only, like the API. This takes the
+three.js path from the tech stack instead of the APS Viewer: the C1 API
+already serves OCC tessellations placed by instance poses, so no Model
+Derivative translation or dbId mapping is needed. Not in C2: APS, any
+writing.
+
+- **Changelog in the diff.** `GET /api/diff` also returns `changelog:
+  {summary, sections: [{kind, heading, lines: [{text, before, after}]}]}`:
+  exactly the lines of the text report (`diffforge diff`), grouped and
+  ordered the same way, built by the same code. `before` and `after` on a
+  line are the sorted instance ids its records touch on each side, by
+  the same rule as the per-instance `changes`, so a moved subassembly's
+  line names its parts and an ambiguous tie names every candidate.
+
 ## Manifest schema (what a commit stores)
 
 ```

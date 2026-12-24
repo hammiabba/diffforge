@@ -12,6 +12,7 @@ from diffforge.descriptors import principal_frame, rms_radius
 from diffforge.diff import diff
 from diffforge.match import leaves
 from diffforge.mesh import MESH_CACHE, VIEW_MESH_DEFLECTION
+from diffforge.report import render
 from diffforge.server import create_app, resolve
 from diffforge.store import Repo
 from diffforge.view import instance_changes
@@ -260,3 +261,26 @@ def test_serving_every_route_changes_nothing_in_the_repository(tmp_path):
     for part in repo.parts():
         assert client.get(f"/api/parts/{part.fingerprint_id}/mesh").status_code == 200
     assert _snapshot(repo) == before
+
+
+def test_diff_carries_the_text_changelog_with_the_instances_each_line_touches(client, demo):
+    body = client.get("/api/diff", params={"a": demo["a"], "b": demo["b"]}).json()
+    repo = demo["repo"]
+    log = body["changelog"]
+    lines = [log["summary"]]
+    for section in log["sections"]:
+        lines += ["", section["heading"], *(f"  {line['text']}" for line in section["lines"])]
+    text = render(diff(repo, demo["a"], demo["b"]), leaves(repo, demo["a"]), leaves(repo, demo["b"]))
+    assert "\n".join(lines) + "\n" == text
+
+    names_before = {i["id"]: i["name"] for i in body["before"]}
+    names_after = {i["id"]: i["name"] for i in body["after"]}
+    touched = {
+        line["text"]: ({names_before[i] for i in line["before"]}, {names_after[i] for i in line["after"]})
+        for section in log["sections"]
+        for line in section["lines"]
+    }
+    # The run_demo.py ground truth: the washer is swapped for a nut, the bolt moves.
+    assert touched["washer: removed"] == ({"washer"}, set())
+    assert touched["nut: added"] == (set(), {"nut"})
+    assert touched["bolt_m5: moved 5.0 mm +X"] == ({"bolt"}, {"bolt_m5"})
