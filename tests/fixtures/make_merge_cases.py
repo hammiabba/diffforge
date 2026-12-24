@@ -93,6 +93,10 @@ VARIANTS = {
     "bolt_added_elsewhere": {"bolt_added_elsewhere"},
     "bolt_added_other_name": {"bolt_added_other_name"},
     "bracket_moved_onto_bolt": {"bracket_moved_onto_bolt"},
+    # The bracket moved elsewhere and the bolt added: against
+    # bracket_moved_onto_bolt the moves conflict, and taking ours puts the
+    # bracket on the bolt.
+    "bracket_moved_other_bolt_added": {"bracket_moved_other", "bolt_added"},
 }
 assert all(changes <= CHANGES for changes in VARIANTS.values())
 
