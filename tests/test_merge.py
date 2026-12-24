@@ -26,6 +26,7 @@ EXPECTED_RECORD = {
     "washer_moved": ("moved", "washer"),
     "bolt_added": ("added", "bolt_3"),
     "bolt_added_elsewhere": ("added", "bolt_3"),
+    "bolt_added_other_name": ("added", "bolt_4"),
 }
 
 
@@ -404,6 +405,17 @@ def test_report_shows_how_two_additions_differ(repo):
         "    ours:   added\n"
         "    theirs: added\n"
         "    theirs differs from ours: moved 120.0 mm +X\n"
+    )
+
+
+def test_report_shows_two_additions_that_differ_by_name(repo):
+    assert _report(repo, "bolt_added", "bolt_added_other_name") == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  bolt_3: added on both branches, differently\n"
+        "    ours:   added\n"
+        "    theirs: added\n"
+        "    theirs differs from ours: renamed from bolt_3\n"
     )
 
 

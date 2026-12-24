@@ -42,6 +42,9 @@ BOLT_POSITIONS = {"bolt_1": (60, 35, -12), "bolt_2": (-60, 35, -12)}
 ADDED_BOLT = "bolt_3"
 ADDED_BOLT_AT = (-60, -35, -12)
 ADDED_BOLT_ELSEWHERE = (60, -35, -12)
+# The same bolt in the same place under another name: still one part, but
+# the two branches disagree about what it is called.
+ADDED_BOLT_OTHER_NAME = "bolt_4"
 
 # The changes a variant can carry. Each touches one attribute of one part.
 CHANGES = {
@@ -55,6 +58,7 @@ CHANGES = {
     "washer_moved",
     "bolt_added",
     "bolt_added_elsewhere",
+    "bolt_added_other_name",
 }
 
 OURS_DISJOINT = {"bracket_moved", "plate_renamed", "pin_aluminium"}
@@ -83,6 +87,7 @@ VARIANTS = {
     # The same bolt added in another place. Last, so the files above keep
     # their bytes (OCC numbers occurrences per process, in write order).
     "bolt_added_elsewhere": {"bolt_added_elsewhere"},
+    "bolt_added_other_name": {"bolt_added_other_name"},
 }
 assert all(changes <= CHANGES for changes in VARIANTS.values())
 
@@ -132,6 +137,8 @@ def build(changes: set[str]) -> cq.Assembly:
         positions[ADDED_BOLT] = ADDED_BOLT_AT
     if "bolt_added_elsewhere" in changes:
         positions[ADDED_BOLT] = ADDED_BOLT_ELSEWHERE
+    if "bolt_added_other_name" in changes:
+        positions[ADDED_BOLT_OTHER_NAME] = ADDED_BOLT_AT
     for name, position in positions.items():
         assembly.add(bolt, name=name, loc=cq.Location(position))
     return assembly
