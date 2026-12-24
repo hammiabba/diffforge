@@ -675,6 +675,20 @@ through the API.
     whichever export's coordinates were written first. Only the
     canonical frame is the same for every instance of a PartRecord.
 
+- **Change kind per instance (`view.py`).** The viewer paints one color
+  per instance, so the records touching each instance are folded into the
+  set of their kinds (`changes`), per side. A record touches its
+  before_ref in A and after_ref in B; a moved subassembly also touches
+  everything below it, which the roll-up gave no record of its own; an
+  ambiguous record touches every candidate on each side; a restructured
+  record touches both parents and the regrouped parts. The color `kind`
+  is the first of ambiguous, added, removed, geometry_changed, moved,
+  material_changed, renamed that the instance has, else unchanged.
+  Ambiguous comes first because nothing about an untrusted pick can be
+  trusted; restructured is never a color kind, since regrouping moves no
+  part in the world, and stays visible in `changes`. This only reads the
+  records; it decides nothing about what changed.
+
 ## Manifest schema (what a commit stores)
 
 ```
