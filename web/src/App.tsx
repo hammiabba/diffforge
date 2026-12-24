@@ -5,7 +5,7 @@ import { defaultPair, orderPair } from "./graph";
 import Changelog from "./Changelog";
 import HistoryGraph from "./HistoryGraph";
 import { lineKeys, linesForKey } from "./links";
-import { sceneItems } from "./scene";
+import { motionLines, sceneItems } from "./scene";
 import Viewer3D from "./Viewer3D";
 
 const LEGEND: [string, string][] = [
@@ -65,6 +65,7 @@ export default function App() {
   };
 
   const items = useMemo(() => (diff ? sceneItems(diff, showUnchanged) : []), [diff, showUnchanged]);
+  const motion = useMemo(() => (diff ? motionLines(diff) : []), [diff]);
   // The parts of the hovered line, and the part clicked in 3D.
   const highlighted = useMemo(() => {
     const keys = diff && hovered ? lineKeys(diff.changelog, hovered) : new Set<string>();
@@ -100,6 +101,7 @@ export default function App() {
         {error && <p className="error">{error}</p>}
         <Viewer3D
           items={items}
+          motion={motion}
           diffKey={diff ? `${diff.a} ${diff.b}` : ""}
           highlighted={highlighted}
           fitRequest={fitRequest}

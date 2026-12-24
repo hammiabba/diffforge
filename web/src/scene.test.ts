@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Diff, Instance, Kind } from "./api";
 import { GHOST_OPACITY, KIND_COLORS, REMOVED_OPACITY } from "./colors";
-import { sceneItems, shownLabels } from "./scene";
+import { motionLines, sceneItems, shownLabels } from "./scene";
 
 const I = [
   [1, 0, 0, 0],
@@ -75,5 +75,63 @@ describe("shownLabels", () => {
 
   it("never shows a label for a part that has none", () => {
     expect(shownLabels(items, new Set(["after:1", "after:3"]), "after:3")).toEqual(new Set());
+  });
+});
+
+const at = (x: number, y: number, z: number) => [
+  [1, 0, 0, x],
+  [0, 1, 0, y],
+  [0, 0, 1, z],
+  [0, 0, 0, 1],
+];
+
+describe("motionLines", () => {
+  it("joins a moved part's centroid in A to its partner's in B", () => {
+    const diff: Diff = {
+      ...DIFF,
+      before: DIFF.before.map((i) => (i.id === 2 ? { ...i, pose: at(10, 0, 0) } : i)),
+      after: DIFF.after.map((i) => (i.id === 2 ? { ...i, pose: at(15, 0, 0) } : i)),
+    };
+    expect(motionLines(diff)).toEqual([{ key: "before:2", from: [10, 0, 0], to: [15, 0, 0] }]);
+  });
+
+  it("moves a part without a record of its own by its subassembly's motion", () => {
+    // mount (1) holds bracket (2) and motor (3); the mount moved 12 mm +Y.
+    const leaf = (id: number, name: string, x: number): Instance => ({
+      ...instance(id, name, "moved"),
+      parent: 1,
+      pose: at(x, 0, 0),
+    });
+    const mount: Instance = { ...instance(1, "mount", "moved"), part_ref: null };
+    const diff: Diff = {
+      ...DIFF,
+      records: [{ kind: "moved", before_ref: 1, after_ref: 1, detail: { motion: at(0, 12, 0), subassembly: {} } }],
+      before: [root(0), mount, leaf(2, "bracket", 5), leaf(3, "motor", -5)],
+      after: [root(0), mount, leaf(2, "bracket", 5), leaf(3, "motor", -5)],
+    };
+    expect(motionLines(diff)).toEqual([
+      { key: "before:2", from: [5, 0, 0], to: [5, 12, 0] },
+      { key: "before:3", from: [-5, 0, 0], to: [-5, 12, 0] },
+    ]);
+  });
+
+  it("prefers a part's own move inside a moved subassembly", () => {
+    const mount: Instance = { ...instance(1, "mount", "moved"), part_ref: null };
+    const bracket: Instance = { ...instance(2, "bracket", "moved"), parent: 1, pose: at(5, 0, 0) };
+    const diff: Diff = {
+      ...DIFF,
+      records: [
+        { kind: "moved", before_ref: 1, after_ref: 1, detail: { motion: at(0, 12, 0), subassembly: {} } },
+        { kind: "moved", before_ref: 2, after_ref: 2, detail: {} },
+      ],
+      before: [root(0), mount, bracket],
+      after: [root(0), mount, { ...bracket, pose: at(8, 12, 0) }],
+    };
+    expect(motionLines(diff)).toEqual([{ key: "before:2", from: [5, 0, 0], to: [8, 12, 0] }]);
+  });
+
+  it("draws no line for a turn in place or a part that did not move", () => {
+    // The fixture's bolt has the same pose on both sides: rotated, not moved.
+    expect(motionLines(DIFF)).toEqual([]);
   });
 });

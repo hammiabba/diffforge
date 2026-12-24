@@ -23,10 +23,10 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { fetchMesh } from "./api";
-import { xrayOutline } from "./colors";
+import { KIND_COLORS, xrayOutline } from "./colors";
 import { meshCache } from "./meshes";
 import { poseToElements } from "./pose";
-import { type SceneItem, shownLabels } from "./scene";
+import { type MotionLine, type SceneItem, shownLabels } from "./scene";
 
 const getMesh = meshCache(fetchMesh);
 const geometries = new Map<string, Promise<BufferGeometry>>();
@@ -71,6 +71,7 @@ const CLICK_SLOP_PX = 4;
 
 interface Props {
   items: SceneItem[];
+  motion: MotionLine[]; // ghost to new position, one per drawn ghost
   diffKey: string; // changes when another pair of commits is shown, to refit the camera
   highlighted: Set<string>;
   fitRequest: number; // bumped by the Fit button
@@ -85,9 +86,10 @@ interface Stage {
   camera: PerspectiveCamera;
   controls: OrbitControls;
   parts: Group;
+  overlays: Group; // lines that are not parts: never picked or fitted
 }
 
-export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPick, onError }: Props) {
+export default function Viewer3D({ items, motion, diffKey, highlighted, fitRequest, onPick, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
   const fitted = useRef<string | null>(null);
@@ -122,6 +124,8 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
     scene.add(camera);
     const parts = new Group();
     scene.add(parts);
+    const overlays = new Group();
+    scene.add(overlays);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -179,7 +183,7 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
     renderer.domElement.addEventListener("pointermove", onMove);
     renderer.domElement.addEventListener("pointerleave", onLeave);
 
-    stage.current = { renderer, labels, scene, camera, controls, parts };
+    stage.current = { renderer, labels, scene, camera, controls, parts, overlays };
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -189,6 +193,7 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("pointerleave", onLeave);
       clearParts(parts);
+      clearOverlays(overlays);
       renderer.dispose();
       el.removeChild(renderer.domElement);
       el.removeChild(labels.domElement);
@@ -211,6 +216,10 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
         if (stale) return;
         clearParts(s.parts);
         items.forEach((item, i) => s.parts.add(partMesh(item, ...found[i])));
+        clearOverlays(s.overlays);
+        const drawn = new Set(items.map((item) => item.key));
+        const shown = motion.filter((line) => drawn.has(line.key));
+        if (shown.length > 0) s.overlays.add(motionSegments(shown));
         applyHighlight(s.parts, highlighted);
         applyLabels(s.parts, shownLabels(items, highlighted, hovered.current));
         if (fitted.current !== diffKey) {
@@ -223,7 +232,7 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
       stale = true;
     };
     // highlighted is left out on purpose: it has its own effect and must not rebuild the scene.
-  }, [items, diffKey, onError]);
+  }, [items, motion, diffKey, onError]);
 
   useEffect(() => {
     if (!stage.current) return;
@@ -271,6 +280,25 @@ function partMesh(item: SceneItem, geometry: BufferGeometry, outline: EdgesGeome
     mesh.add(new CSS2DObject(tag));
   }
   return mesh;
+}
+
+/** Thin lines from each ghost to its part's new place, drawn over everything like the outlines. */
+function motionSegments(lines: MotionLine[]): LineSegments {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(lines.flatMap((line) => [...line.from, ...line.to]), 3));
+  const material = new LineBasicMaterial({ color: KIND_COLORS.moved, depthTest: false, transparent: true, opacity: 0.9 });
+  const segments = new LineSegments(geometry, material);
+  segments.renderOrder = 3;
+  return segments;
+}
+
+function clearOverlays(overlays: Group) {
+  for (const child of [...overlays.children]) {
+    const line = child as LineSegments;
+    line.geometry.dispose();
+    (line.material as LineBasicMaterial).dispose();
+    overlays.remove(line);
+  }
 }
 
 function clearParts(parts: Group) {

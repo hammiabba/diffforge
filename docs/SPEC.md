@@ -793,7 +793,13 @@ writing.
   with a look (subassemblies have no mesh). A renamed part's label reads
   "bolt_m5 (was bolt)" and shows only while the part is under the
   pointer or highlighted (its changelog line hovered, or it was clicked),
-  so labels never pile up over the model. Z is up, as in CAD. Orbit controls; the camera
+  so labels never pile up over the model. A thin blue line, drawn over
+  everything, joins each ghost's centroid to the part's centroid in B,
+  so a small move still reads (a pose's origin is the centroid). A part
+  with its own moved record ends at its partner; a part moved only by
+  its subassembly ends at the nearest moved subassembly's `motion`
+  applied to its centroid. A turn in place draws no line. Z is up, as in
+  CAD. Orbit controls; the camera
   fits everything drawn when a new pair loads and on "Fit to view",
   keeping the viewing direction. Translucent parts are drawn after solid
   ones and do not write depth, so a ghost never hides a part. Clicking
