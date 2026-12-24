@@ -2,7 +2,8 @@
 
 These work on the repository in the current directory. Wherever a commit
 is named, a branch name or a unique commit id prefix is accepted.
-merge exits with 1 when there are conflicts, after printing them.
+merge exits with 1 when conflicts are left, after printing them;
+--take ours|theirs and --take-part <name>=ours|theirs resolve them.
 
 diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
@@ -17,7 +18,7 @@ from pathlib import Path
 from diffforge import calibrate
 from diffforge.diff import diff
 from diffforge.match import leaves
-from diffforge.merge import merge
+from diffforge.merge import Take, merge
 from diffforge.report import render, render_conflicts
 from diffforge.store import Repo
 
@@ -47,6 +48,14 @@ def main(argv: list[str] | None = None) -> int:
 
     merging = commands.add_parser("merge", help="merge a branch into the current one")
     merging.add_argument("branch", help="branch name, commit id or unique prefix to merge")
+    merging.add_argument("--take", choices=["ours", "theirs"], help="resolve every conflict by taking this side")
+    merging.add_argument(
+        "--take-part",
+        action="append",
+        default=[],
+        metavar="NAME=SIDE",
+        help="resolve the conflicts on one part by taking ours or theirs (repeatable; overrides --take)",
+    )
 
     measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")
     measure.add_argument("dir", help="folder of STEP files named <part>-<source>.step")
@@ -113,7 +122,7 @@ def _diff(args: argparse.Namespace) -> int:
 def _merge(args: argparse.Namespace) -> int:
     repo = Repo(Path.cwd())
     ours = repo.head()
-    result = merge(repo, args.branch)
+    result = merge(repo, args.branch, Take(args.take, _take_parts(args.take_part)))
     if result.status == "up_to_date":
         print("Already up to date.")
     elif result.status == "fast_forward":
@@ -127,6 +136,18 @@ def _merge(args: argparse.Namespace) -> int:
         print(render_conflicts(conflicts, leaves(repo, base), leaves(repo, ours), leaves(repo, theirs), names), end="")
         return 1
     return 0
+
+
+def _take_parts(values: list[str]) -> dict[str, str]:
+    """--take-part values, NAME=SIDE each, as {name: side}."""
+    parts = {}
+    for value in values:
+        # Split at the last "=", so a part name may contain one.
+        name, equals, side = value.rpartition("=")
+        if not equals or not name:
+            raise ValueError(f"--take-part expects NAME=ours or NAME=theirs, not {value!r}")
+        parts[name] = side
+    return parts
 
 
 def _calibrate(args: argparse.Namespace) -> int:

@@ -598,6 +598,11 @@ Viewer, FastAPI.
   message is "Merge <theirs> into <branch>", a blank line, "Resolved
   conflicts:", and one sorted line per resolution: "  bracket: moved
   differently on the two branches; took theirs".
+- **CLI.** `diffforge merge <branch> [--take ours|theirs] [--take-part
+  <name>=ours|theirs ...]`. `--take-part` is repeatable and wins over
+  `--take` for its part. A resolved merge prints the commit as `commit`
+  does, with the resolution lines; conflicts left over are printed as
+  before and the command exits 1.
 
 ## Manifest schema (what a commit stores)
 

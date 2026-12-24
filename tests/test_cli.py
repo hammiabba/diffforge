@@ -221,6 +221,32 @@ def test_merge_with_conflicts_prints_them_and_fails(workdir, capsys):
     assert _messages(_run(capsys, "log")[1]) == ["bracket_moved", "base"]
 
 
+@pytest.mark.parametrize("flags, winner", [(["--take", "theirs"], "theirs"), (["--take-part", "bracket=ours"], "ours")])
+def test_merge_resolves_conflicts_by_taking_a_side(workdir, capsys, flags, winner):
+    _fork(capsys, "bracket_moved", "bracket_moved_other")
+    code, out, _ = _run(capsys, "merge", "variant", *flags)
+    assert code == 0
+    assert out.startswith("[")
+    assert out.endswith(
+        "] Merge variant into main\n"
+        "\n"
+        "Resolved conflicts:\n"
+        f"  bracket: moved differently on the two branches; took {winner}\n"
+    )
+    # Theirs' move won only if the merge puts the bracket where the branch has it.
+    _, out, _ = _run(capsys, "diff", "variant", "main")
+    assert out.endswith("No changes.\n") == (winner == "theirs")
+
+
+def test_merge_refuses_a_bad_take_part(workdir, capsys):
+    _fork(capsys, "bracket_moved", "bracket_moved_other")
+    code, _, err = _run(capsys, "merge", "variant", "--take-part", "bracket")
+    assert (code, err) == (1, "diffforge: --take-part expects NAME=ours or NAME=theirs, not 'bracket'\n")
+    code, _, err = _run(capsys, "merge", "variant", "--take-part", "pin=ours")
+    assert (code, err) == (1, "diffforge: no conflict to resolve on pin\n")
+    assert _messages(_run(capsys, "log")[1]) == ["bracket_moved", "base"]
+
+
 def test_merge_up_to_date_and_fast_forward(workdir, capsys):
     _fork(capsys, "bracket_moved", "bracket_reshaped")
     _run(capsys, "merge", "variant")

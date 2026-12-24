@@ -62,6 +62,8 @@ diffforge branch                        # list branches, * marks the current one
 diffforge branch <name>                 # new branch at the current commit
 diffforge switch <name>                 # commit onto another branch from now on
 diffforge merge <branch>                # merge a branch into the current one
+diffforge merge <branch> --take theirs  # ... resolving every conflict one way
+diffforge merge <branch> --take-part bracket=ours  # ... or per part
 diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
 ```
 
@@ -202,6 +204,23 @@ $ diffforge merge other
     ours:   moved 5.0 mm +X
     theirs: moved 6.0 mm +Y
 ```
+
+Conflicts can be resolved by taking one side, for every conflict with
+`--take ours|theirs`, or per part with `--take-part <name>=ours|theirs`
+(repeatable, and it wins over `--take`). The merge commit lists what was
+resolved and how:
+
+```
+$ diffforge merge other --take-part bracket=theirs
+[3f0a9e1c2b7d] Merge other into main
+
+Resolved conflicts:
+  bracket: moved differently on the two branches; took theirs
+```
+
+Taking a side does not settle an ambiguous match, a regrouping, or an
+inconsistent matching, since there it is unknown which part is which.
+Those stay conflicts, and nothing is written.
 
 ## Limitations
 
