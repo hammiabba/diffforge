@@ -338,6 +338,12 @@ calibration (D5), merge.
   The changelog prints one line per record ("bracket, motor: regrouped
   from motor_mount into rig"), and the summary counts the regrouped
   parts as touched, not unchanged.
+- **Subassembly renamed.** A matched subassembly (roots included) whose
+  name differs, both names meaningful, gives one renamed record, as a
+  part does. Its refs are the two subassemblies' instance ids and its
+  detail adds subassembly: {name, parts_before, parts_after} (every leaf
+  below it on each side). Names never decide the subassembly match, so a
+  rename is reported, not mistaken for a removal and an addition.
 - **Moved roll-up (D4).** Matched subassemblies are walked from the top
   down, nested by A's tree. Each subassembly and each matched leaf is
   judged against the reference motion: the move of the nearest enclosing
@@ -628,7 +634,9 @@ ChangeRecord   (diff output; not stored in commits)
                 geometry_changed: {fields, volume_delta, area_delta,
                   cylinder_radii: {removed: [...], added: [...]}}
                   (distinct radii, not face-to-face hole matching)
-                renamed: {before, after}
+                renamed: {before, after}; a subassembly rename also
+                  has subassembly: {name, parts_before, parts_after} and
+                  its refs are the subassembly's instance ids
                 material_changed: {before, after}, each {name,
                   has_density}
                 ambiguous: {candidates_before, candidates_after}; the

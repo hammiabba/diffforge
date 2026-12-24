@@ -231,6 +231,23 @@ def _unit(v) -> tuple:
     return tuple(v / np.linalg.norm(v))
 
 
+def test_renamed_subassembly_is_one_renamed_record(repo):
+    a, b = _commits(repo, "base", "mount_renamed")
+    (record,) = diff(repo, a, b)
+    assert record.kind == "renamed"
+    assert (_names(repo, a)[record.before_ref], _names(repo, b)[record.after_ref]) == (MOUNT, MOUNT_RENAMED)
+    assert (record.detail["before"], record.detail["after"]) == (MOUNT, MOUNT_RENAMED)
+    sub = record.detail["subassembly"]
+    assert sub["name"] == MOUNT_RENAMED
+    assert sorted(_names(repo, a)[x] for x in sub["parts_before"]) == MOUNT_PARTS
+    assert sorted(_names(repo, b)[y] for y in sub["parts_after"]) == MOUNT_PARTS
+
+
+def test_renamed_subassembly_with_a_part_moved_inside_it(repo):
+    a, b = _commits(repo, "base", "mount_renamed_bracket_moved")
+    assert _kinds(diff(repo, a, b)) == ["moved", "renamed"]
+
+
 def test_subassembly_moved_as_a_whole_is_exactly_one_moved_record(repo):
     a, b = _commits(repo, "base", "mount_moved")
     (record,) = diff(repo, a, b)

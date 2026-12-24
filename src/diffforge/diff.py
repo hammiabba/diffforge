@@ -95,6 +95,30 @@ def _records(tree_a, tree_b, before, after, result: MatchResult, grouping: Subas
     records += [ChangeRecord("added", None, i, {"name": after[i].name}) for i in result.added]
     records += [_ambiguous_subassemblies(tree_a, tree_b, tie) for tie in grouping.ambiguous]
     records += _restructured(tree_a, tree_b, pairs, grouping)
+    records += _subassembly_renames(tree_a, tree_b, grouping)
+    return records
+
+
+def _subassembly_renames(a: Hierarchy, b: Hierarchy, grouping: SubassemblyMatch) -> list[ChangeRecord]:
+    """A renamed record for each matched subassembly whose name changed, as for parts.
+
+    Subassemblies are matched by the parts they hold (D4), never by name,
+    so a new name is a change to report, not a reason to stop matching.
+    """
+    records = []
+    for s, t in sorted(grouping.pairs.items()):
+        before, after = a.name(s), b.name(t)
+        if meaningful_name(before) and meaningful_name(after) and before != after:
+            detail = {
+                "before": before,
+                "after": after,
+                "subassembly": {
+                    "name": after,
+                    "parts_before": sorted(a.leaves_under[s]),
+                    "parts_after": sorted(b.leaves_under[t]),
+                },
+            }
+            records.append(ChangeRecord("renamed", s, t, detail))
     return records
 
 
