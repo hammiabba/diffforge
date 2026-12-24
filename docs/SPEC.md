@@ -696,6 +696,22 @@ through the API.
   `/api/commits` shape plus `changes` (sorted record kinds touching it)
   and `kind` (its color kind). A missing parameter gives 422.
 
+- **Part meshes (`mesh.py`).** `tessellate(shape)` meshes a stored B-rep
+  with fixed settings, as for the descriptor mesh: linear deflection
+  VIEW_MESH_DEFLECTION = 1e-2 of the part's RMS radius (ten times coarser
+  than the descriptor mesh, which needs exact third moments), angular
+  deflection MESH_ANGLE = 0.1 rad, single-threaded, so the same B-rep
+  always gives the same mesh. Vertices and normals are expressed in the
+  part's canonical frame, so the mesh's box is the OBB and its centre is
+  minus the stored centroid offset. Each face has its own vertices (sharp
+  edges); triangles are counter-clockwise from outside and normals point
+  out of the solid.
+  - Limitation: where the canonical frame is not fixed by the geometry
+    (tied inertia eigenvalues, axis signs near zero skew), two exports
+    can pick different axes. A part symmetric enough to have such axes
+    mostly looks the same either way, but a feature that breaks the
+    symmetry only weakly (a hex head on a round bolt) may render turned.
+
 ## Manifest schema (what a commit stores)
 
 ```

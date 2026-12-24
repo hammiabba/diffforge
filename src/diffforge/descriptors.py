@@ -149,15 +149,23 @@ def principal_frame(shape: TopoDS_Shape) -> Frame:
     eigenvalues, axes = np.linalg.eigh(inertia)  # ascending, axes as columns
 
     # Second moment along axis k from the principal moments, exactly:
-    # integral of u_k**2 dV = trace(I) / 2 - lambda_k. Their sum is the
-    # squared RMS radius times V.
+    # integral of u_k**2 dV = trace(I) / 2 - lambda_k.
     second = eigenvalues.sum() / 2 - eigenvalues
-    rms_radius = np.sqrt(second.sum() / volume)
     sigma = np.sqrt(second / volume)
-    third = _third_moments(shape, centroid, axes, MESH_DEFLECTION * rms_radius)
+    third = _third_moments(shape, centroid, axes, MESH_DEFLECTION * rms_radius(eigenvalues, volume))
     skew = third / (volume * sigma**3)
     axes = axes * np.where(skew < 0, -1.0, 1.0)
     return Frame(volume, centroid, eigenvalues, axes, np.abs(skew))
+
+
+def rms_radius(eigenvalues: np.ndarray, volume: float) -> float:
+    """RMS distance of the solid from its centroid, mm: the same for every placement of the part.
+
+    The second moments along the principal axes are trace(I) / 2 -
+    lambda_k; their sum is the squared RMS radius times the volume.
+    """
+    second = np.sum(eigenvalues) / 2 - np.asarray(eigenvalues)
+    return float(np.sqrt(second.sum() / volume))
 
 
 def describe_shape(shape: TopoDS_Shape) -> Descriptors:
