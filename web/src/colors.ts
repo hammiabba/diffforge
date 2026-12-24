@@ -45,3 +45,18 @@ export function lookFor(kind: Kind, changes: string[], side: Side): Look | null 
 export function isUnchanged(kind: Kind): boolean {
   return kind === "unchanged" || kind === "renamed";
 }
+
+export const OUTLINE_OPACITY = 0.85;
+
+/**
+ * The edge outline drawn over a see-through part, or null for a solid one.
+ *
+ * A removed part or a ghost sits where other parts may cover it (a washer
+ * under a plate). Its fill is translucent and depth-tested, so it can be
+ * hidden; its edges are drawn on top of everything, in the part's color,
+ * so it stays visible through other geometry.
+ */
+export function xrayOutline(look: Look): { color: string; opacity: number } | null {
+  if (look.opacity >= 1) return null;
+  return { color: look.color, opacity: OUTLINE_OPACITY };
+}

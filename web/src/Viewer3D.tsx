@@ -4,9 +4,12 @@ import {
   BufferGeometry,
   Color,
   DirectionalLight,
+  EdgesGeometry,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
+  LineBasicMaterial,
+  LineSegments,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
@@ -20,6 +23,7 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { fetchMesh } from "./api";
+import { xrayOutline } from "./colors";
 import { meshCache } from "./meshes";
 import { poseToElements } from "./pose";
 import type { SceneItem } from "./scene";
@@ -42,6 +46,22 @@ function geometryFor(partRef: string): Promise<BufferGeometry> {
     geometry.catch(() => geometries.delete(partRef));
   }
   return geometry;
+}
+
+const edges = new Map<string, Promise<EdgesGeometry>>();
+// Faces meeting at more than this angle get an outline edge; smooth curved
+// faces, tessellated into many small triangles, do not.
+const EDGE_ANGLE_DEG = 30;
+
+/** One shared outline geometry per part_ref: the part's sharp edges. */
+function edgesFor(partRef: string): Promise<EdgesGeometry> {
+  let found = edges.get(partRef);
+  if (found === undefined) {
+    found = geometryFor(partRef).then((g) => new EdgesGeometry(g, EDGE_ANGLE_DEG));
+    edges.set(partRef, found);
+    found.catch(() => edges.delete(partRef));
+  }
+  return found;
 }
 
 const HIGHLIGHT = new Color("#3a3a3a");
@@ -157,11 +177,16 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
   useEffect(() => {
     const s = stage.current!;
     let stale = false;
-    Promise.all(items.map((item) => geometryFor(item.partRef)))
+    Promise.all(
+      items.map(async (item) => {
+        const outline = xrayOutline(item.look) === null ? null : await edgesFor(item.partRef);
+        return [await geometryFor(item.partRef), outline] as const;
+      }),
+    )
       .then((found) => {
         if (stale) return;
         clearParts(s.parts);
-        items.forEach((item, i) => s.parts.add(partMesh(item, found[i])));
+        items.forEach((item, i) => s.parts.add(partMesh(item, ...found[i])));
         applyHighlight(s.parts, highlighted);
         if (fitted.current !== diffKey) {
           fitted.current = diffKey;
@@ -186,7 +211,7 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
   return <div className="viewport" ref={host} />;
 }
 
-function partMesh(item: SceneItem, geometry: BufferGeometry): Mesh {
+function partMesh(item: SceneItem, geometry: BufferGeometry, outline: EdgesGeometry | null): Mesh {
   const translucent = item.look.opacity < 1;
   const material = new MeshStandardMaterial({
     color: item.look.color,
@@ -202,6 +227,16 @@ function partMesh(item: SceneItem, geometry: BufferGeometry): Mesh {
   mesh.matrix.fromArray(poseToElements(item.pose));
   mesh.userData.key = item.key;
   mesh.renderOrder = translucent ? 1 : 0;
+  const xray = xrayOutline(item.look);
+  if (xray !== null && outline !== null) {
+    // Not depth-tested and drawn last: the edges show through every other part.
+    const lines = new LineSegments(
+      outline,
+      new LineBasicMaterial({ color: xray.color, opacity: xray.opacity, transparent: true, depthTest: false }),
+    );
+    lines.renderOrder = 2;
+    mesh.add(lines);
+  }
   if (item.label !== null) {
     const tag = document.createElement("div");
     tag.className = "part-label";
@@ -215,9 +250,11 @@ function clearParts(parts: Group) {
   for (const child of [...parts.children]) {
     const mesh = child as Mesh;
     (mesh.material as MeshStandardMaterial).dispose();
-    for (const label of [...mesh.children]) {
-      mesh.remove(label);
-      (label as CSS2DObject).element.remove();
+    for (const extra of [...mesh.children]) {
+      mesh.remove(extra);
+      if (extra instanceof CSS2DObject) extra.element.remove();
+      // Outline geometry is shared and cached; only its material is per instance.
+      if (extra instanceof LineSegments) (extra.material as LineBasicMaterial).dispose();
     }
     parts.remove(mesh);
   }

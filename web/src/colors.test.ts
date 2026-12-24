@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { GHOST_OPACITY, KIND_COLORS, REMOVED_OPACITY, isUnchanged, lookFor } from "./colors";
+import {
+  GHOST_OPACITY,
+  KIND_COLORS,
+  OUTLINE_OPACITY,
+  REMOVED_OPACITY,
+  isUnchanged,
+  lookFor,
+  xrayOutline,
+} from "./colors";
 
 describe("lookFor", () => {
   it("draws every B instance solid in its kind's color", () => {
@@ -47,5 +55,25 @@ describe("isUnchanged", () => {
     expect(isUnchanged("unchanged")).toBe(true);
     expect(isUnchanged("renamed")).toBe(true);
     expect(isUnchanged("moved")).toBe(false);
+  });
+});
+
+describe("xrayOutline", () => {
+  it("outlines removed parts and ghosts in their own color", () => {
+    const removed = lookFor("removed", ["removed"], "before")!;
+    const ghost = lookFor("moved", ["moved"], "before")!;
+    expect(xrayOutline(removed)).toEqual({ color: KIND_COLORS.removed, opacity: OUTLINE_OPACITY });
+    expect(xrayOutline(ghost)).toEqual({ color: KIND_COLORS.moved, opacity: OUTLINE_OPACITY });
+  });
+
+  it("leaves solid parts without an outline", () => {
+    for (const kind of ["added", "moved", "geometry_changed", "unchanged"] as const) {
+      expect(xrayOutline(lookFor(kind, [kind], "after")!)).toBeNull();
+    }
+  });
+
+  it("draws the outline stronger than the fill, so a ghost reads even over a part", () => {
+    expect(OUTLINE_OPACITY).toBeGreaterThan(REMOVED_OPACITY);
+    expect(OUTLINE_OPACITY).toBeGreaterThan(GHOST_OPACITY);
   });
 });

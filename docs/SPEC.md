@@ -764,8 +764,12 @@ writing.
   only what is gone or moved away is drawn: a removed leaf in
   semi-transparent red, and a faint blue ghost of any A leaf whose
   `changes` include moved, so a part both moved and reshaped (yellow in
-  B) still shows where it was. The "show unchanged" toggle hides B leaves
-  whose kind is unchanged or renamed.
+  B) still shows where it was. Both see-through kinds also get an outline
+  of their sharp edges (faces meeting at more than 30 degrees) in the
+  same color, drawn last without depth testing, so a removed washer under
+  a plate or a ghost inside a part stays visible through other geometry.
+  The "show unchanged" toggle hides B leaves whose kind is unchanged or
+  renamed.
 - **History graph (`graph.ts`).** `/api/log` drawn top down, one row per
   commit in log order, with branch names on their tips. Lanes are
   columns waiting for a commit: a commit takes the leftmost lane waiting
