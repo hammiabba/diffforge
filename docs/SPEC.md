@@ -780,6 +780,10 @@ writing.
 - **Poses (`pose.ts`).** An instance's `pose` (rows, mm) becomes a
   three.js matrix column by column and is applied to its part's mesh as
   is; the mesh is in the canonical frame the pose places.
+- **Meshes (`meshes.ts`).** `/api/parts/{ref}/mesh` is fetched once per
+  part_ref and kept in memory, so identical instances cost one request
+  and one three.js geometry; a failed fetch is forgotten and retried on
+  the next request.
 
 ## Manifest schema (what a commit stores)
 
