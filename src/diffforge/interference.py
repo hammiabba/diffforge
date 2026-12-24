@@ -95,3 +95,34 @@ def overlapping_pairs(leaves: list[Leaf]) -> set[tuple[int, int]]:
     return {
         (min(p, q), max(p, q)) for p, q in combinations(sorted(boxes), 2) if boxes_overlap(boxes[p], boxes[q])
     }
+
+
+@dataclass(frozen=True)
+class Interference:
+    """Two parts of a merge whose boxes overlap, where they did not on either branch."""
+
+    parts: tuple[str, str]  # their names in the merge, sorted
+
+
+def new_interferences(
+    merged: list[Leaf], origins: tuple[tuple[int | None, int | None], ...], ours: list[Leaf], theirs: list[Leaf]
+) -> list[Interference]:
+    """Overlaps the merge made: pairs that overlap in `merged` but in neither parent.
+
+    origins[i] is merged instance i's instance in ours and in theirs (None
+    where that side lacks it). A pair is excused when both parts exist on
+    one branch and overlap there too: two parts that touched before the
+    merge, or that the branch itself put into each other, are not news.
+    """
+    names = {leaf.instance_id: leaf.name for leaf in merged}
+    before = (overlapping_pairs(ours), overlapping_pairs(theirs))
+    found = []
+    for p, q in sorted(overlapping_pairs(merged)):
+        excused = False
+        for side, pairs in enumerate(before):
+            a, b = origins[p][side], origins[q][side]
+            if a is not None and b is not None and (min(a, b), max(a, b)) in pairs:
+                excused = True
+        if not excused:
+            found.append(Interference(tuple(sorted((names[p], names[q])))))
+    return sorted(found, key=lambda i: i.parts)

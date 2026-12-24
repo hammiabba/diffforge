@@ -19,13 +19,14 @@ relative difference, capped at 1. See descriptor_cost() for the details.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors, unique_radii
-from diffforge.model import Tree
+from diffforge.model import AssemblyNode
 from diffforge.store import Repo
 
 # D1: a pair costing this much or more is reported as removed + added.
@@ -238,10 +239,10 @@ def padded_assignment(cost: np.ndarray, max_pair_cost: float) -> list[tuple[int,
     return [(int(r), int(c)) for r, c in zip(*linear_sum_assignment(padded)) if r < n and c < m]
 
 
-def world_transforms(tree: Tree) -> list[np.ndarray]:
-    """World transform of every node, indexed by instance_id."""
+def world_transforms(nodes: Sequence[AssemblyNode]) -> list[np.ndarray]:
+    """World transform of every node (depth-first, indexed by instance_id)."""
     world: list[np.ndarray] = []
-    for node in tree.nodes:  # depth-first, so a parent's world transform is ready
+    for node in nodes:  # depth-first, so a parent's world transform is ready
         local = np.array(node.transform)
         world.append(local if node.parent is None else world[node.parent] @ local)
     return world
@@ -249,11 +250,18 @@ def world_transforms(tree: Tree) -> list[np.ndarray]:
 
 def leaves(repo: Repo, commit_id: str) -> list[Leaf]:
     """Leaf part instances of a commit, with world poses."""
-    tree = repo.read_tree(repo.read_commit(commit_id).tree)
-    world = world_transforms(tree)
+    return node_leaves(repo, repo.read_tree(repo.read_commit(commit_id).tree).nodes)
+
+
+def node_leaves(repo: Repo, nodes: Sequence[AssemblyNode]) -> list[Leaf]:
+    """Leaf part instances of a tree's nodes (depth-first, indexed by instance_id), with world poses.
+
+    Works on a tree that is not stored yet, such as a merge result.
+    """
+    world = world_transforms(nodes)
     parts: dict[str, Descriptors] = {}
     out = []
-    for node in tree.nodes:
+    for node in nodes:
         if node.part_ref is None:
             continue
         if node.part_ref not in parts:

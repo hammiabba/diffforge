@@ -534,6 +534,37 @@ def test_a_side_must_be_ours_or_theirs():
         Take(parts={"bracket": "mine"})
 
 
+# --- interference -----------------------------------------------------------------
+
+
+def test_a_bracket_moved_onto_a_bolt_added_on_the_other_branch_is_one_warning(repo):
+    _fork(repo, "bracket_moved_onto_bolt", "bolt_added")
+    result = merge(repo, "theirs")
+    assert (result.status, result.conflicts) == ("merged", ())
+    assert [i.parts for i in result.interferences] == [("bolt_3", "bracket")]
+
+
+@pytest.mark.parametrize(
+    "ours, theirs",
+    [("ours_disjoint", "theirs_disjoint"), ("bolt_added", "bolt_added_elsewhere"), ("bracket_moved", "bracket_reshaped")],
+)
+def test_merges_that_put_nothing_into_anything_have_no_warnings(repo, ours, theirs):
+    # The bolts pass through the plate and the bracket's box dips into it
+    # on both branches already, so those overlaps are not the merge's doing.
+    _fork(repo, ours, theirs)
+    result = merge(repo, "theirs")
+    assert (result.status, result.interferences) == ("merged", ())
+
+
+def test_a_resolved_merge_is_checked_too(repo):
+    # The two moves of the bracket conflict; theirs also adds the bolt.
+    # Taking ours puts the bracket on theirs' bolt.
+    _fork(repo, "bracket_moved_onto_bolt", "bracket_moved_other_bolt_added")
+    result = merge(repo, "theirs", Take("ours"))
+    assert (result.status, [r.part for r in result.resolved]) == ("merged", ["bracket"])
+    assert [i.parts for i in result.interferences] == [("bolt_3", "bracket")]
+
+
 # --- conflict report --------------------------------------------------------------
 
 

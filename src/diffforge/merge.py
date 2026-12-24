@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from diffforge.diff import Comparison, _geometry_differences, _is_move, _motion, _moved_by, _pair_records, compare
-from diffforge.match import Leaf, match
+from diffforge.interference import Interference, new_interferences
+from diffforge.match import Leaf, leaves, match, node_leaves
 from diffforge.model import AssemblyNode, ChangeRecord
 from diffforge.store import Repo
 
@@ -116,6 +117,9 @@ class MergeOutcome:
     roots: tuple[int, ...]
     conflicts: tuple[Conflict, ...]  # left unresolved
     resolved: tuple[Resolution, ...] = ()
+    # Per node: the instance it comes from in ours and in theirs (None
+    # where that side does not have it; always None for subassemblies).
+    origins: tuple[tuple[int | None, int | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,6 +130,8 @@ class MergeResult:
     base: str  # the merge base
     conflicts: tuple[Conflict, ...] = ()  # left unresolved
     resolved: tuple[Resolution, ...] = ()
+    # Parts whose boxes overlap in the merge but on neither branch: warnings, not conflicts.
+    interferences: tuple[Interference, ...] = ()
 
 
 def merge(repo: Repo, theirs: str, take: Take | None = None) -> MergeResult:
@@ -140,6 +146,7 @@ def merge(repo: Repo, theirs: str, take: Take | None = None) -> MergeResult:
 
     `take` resolves conflicts by taking one side. A merge whose conflicts
     are all resolved is committed, and its message lists each resolution.
+    A committed merge is checked for parts that interfere only in it.
 
     Refuses histories with no common ancestor, and criss-cross histories
     with several nearest ones, since the result would depend on which
@@ -166,7 +173,10 @@ def merge(repo: Repo, theirs: str, take: Take | None = None) -> MergeResult:
     tree = repo.write_tree(outcome.nodes, outcome.roots)
     message = merge_message(theirs, repo.current_branch(), outcome.resolved)
     commit = repo.commit_merge(tree, theirs_id, message)
-    return MergeResult("merged", commit.id, base, (), outcome.resolved)
+    warnings = new_interferences(
+        node_leaves(repo, outcome.nodes), outcome.origins, leaves(repo, ours_id), leaves(repo, theirs_id)
+    )
+    return MergeResult("merged", commit.id, base, (), outcome.resolved, tuple(warnings))
 
 
 def merge_message(theirs: str, branch: str, resolved: tuple[Resolution, ...]) -> str:
@@ -375,6 +385,8 @@ class _Draft:
     has_density: bool
     frame: tuple | None
     children: list[int] = field(default_factory=list)
+    # A leaf's instance in ours and in theirs, for the interference check.
+    origin: tuple[int | None, int | None] = (None, None)
 
 
 class _Merge:
@@ -395,6 +407,9 @@ class _Merge:
             )
             for n in self.base.tree.nodes
         }
+        for n in self.base.tree.nodes:
+            if n.part_ref is not None:
+                self.drafts[n.instance_id].origin = (ours.partner.get(n.instance_id), theirs.partner.get(n.instance_id))
         self.dropped: set[int] = set()
         self.new_roots: list[int] = []
         # Merged node per (side, that side's instance_id) for added nodes, so
@@ -424,8 +439,8 @@ class _Merge:
         if self.conflicts:
             return MergeOutcome((), (), tuple(self.conflicts), tuple(self.resolved))
         self._prune()
-        nodes, roots = self._freeze()
-        return MergeOutcome(nodes, roots, (), tuple(self.resolved))
+        nodes, roots, origins = self._freeze()
+        return MergeOutcome(nodes, roots, (), tuple(self.resolved), origins)
 
     # --- leaves -----------------------------------------------------------
 
@@ -589,7 +604,7 @@ class _Merge:
     def _added_pair(self, o: int, t: int, differences: list[ChangeRecord], ambiguous: bool) -> None:
         """Ours' addition o and theirs' t taken as one part: added once if they agree, else a conflict."""
         if not differences and not ambiguous:
-            self._place(self.ours, "ours", o)
+            self._place(self.ours, "ours", o, other=t)
             return
         conflict = Conflict("added", None, (self.ours.added[o],), (self.theirs.added[t],), tuple(differences))
         winner = self._decide(conflict)
@@ -598,8 +613,10 @@ class _Merge:
         elif winner is self.theirs:
             self._place(self.theirs, "theirs", t)
 
-    def _place(self, side: _Side, label: str, y: int) -> None:
+    def _place(self, side: _Side, label: str, y: int, other: int | None = None) -> None:
         """Add side's new leaf y, and any new subassemblies around it, to the merged tree.
+
+        `other` is the other side's instance of the same addition, if it has one.
 
         The node hung on the base subassembly gets a local transform that
         puts it where the side has it, with the side's moves of that
@@ -622,6 +639,8 @@ class _Merge:
                 self.drafts[new_id] = _Draft(
                     node.part_ref, node.name, transform, node.material, node.has_density, node.frame
                 )
+                if n == y:
+                    self.drafts[new_id].origin = (y, other) if side is self.ours else (other, y)
                 if parent is None:
                     self.new_roots.append(new_id)
                 else:
@@ -672,14 +691,16 @@ class _Merge:
             if node.part_ref is None and node.children and all(c in self.dropped for c in draft.children):
                 self.dropped.add(node.instance_id)
 
-    def _freeze(self) -> tuple[tuple[AssemblyNode, ...], tuple[int, ...]]:
-        """The drafts still in the tree, renumbered depth-first."""
+    def _freeze(self) -> tuple[tuple[AssemblyNode, ...], tuple[int, ...], tuple]:
+        """The drafts still in the tree, renumbered depth-first, and each one's origin."""
         nodes: list[AssemblyNode | None] = []
+        origins: list[tuple[int | None, int | None]] = []
 
         def visit(d: int, parent: int | None) -> int:
             draft = self.drafts[d]
             instance_id = len(nodes)
             nodes.append(None)  # reserve the depth-first slot
+            origins.append(draft.origin)
             children = tuple(visit(c, instance_id) for c in draft.children if c not in self.dropped)
             nodes[instance_id] = AssemblyNode(
                 instance_id=instance_id,
@@ -695,4 +716,4 @@ class _Merge:
             return instance_id
 
         roots = tuple(visit(r, None) for r in [*self.base.tree.roots, *self.new_roots] if r not in self.dropped)
-        return tuple(nodes), roots
+        return tuple(nodes), roots, tuple(origins)

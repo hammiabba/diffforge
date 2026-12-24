@@ -617,6 +617,16 @@ Viewer, FastAPI.
   don't count. Boxes are crude: a tilted principal frame (the fixture
   bracket's off-centre hole tilts it 0.8 degrees) makes a part standing
   on another overlap it as boxes.
+- **Interference check.** After a clean or resolved merge is committed,
+  every pair of placed parts in the merged tree is tested. The merge
+  records, for each merged leaf, its instance in ours and in theirs (the
+  base part's partners, or the addition it came from). A pair is a
+  warning when its boxes overlap in the merge and, on each branch, either
+  one of the two parts is missing or their boxes did not overlap there.
+  So parts that already touched, or that one branch put into each other
+  itself, are not reported; the merge's own doing is. Warnings
+  (`MergeResult.interferences`, each naming the two parts) never block or
+  change the commit, and are not conflicts.
 
 ## Manifest schema (what a commit stores)
 

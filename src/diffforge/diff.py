@@ -151,7 +151,7 @@ def hierarchy(tree: Tree) -> Hierarchy:
             under[node.instance_id] = set().union(
                 *({c} if tree.nodes[c].part_ref is not None else under[c] for c in node.children)
             )
-    return Hierarchy(tree, world_transforms(tree), {k: frozenset(v) for k, v in under.items()})
+    return Hierarchy(tree, world_transforms(tree.nodes), {k: frozenset(v) for k, v in under.items()})
 
 
 @dataclass(frozen=True)
