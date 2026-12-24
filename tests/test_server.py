@@ -8,8 +8,10 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from diffforge.descriptors import principal_frame, rms_radius
 from diffforge.diff import diff
 from diffforge.match import leaves
+from diffforge.mesh import MESH_CACHE, VIEW_MESH_DEFLECTION
 from diffforge.server import create_app, resolve
 from diffforge.store import Repo
 from diffforge.view import instance_changes
@@ -177,3 +179,84 @@ def test_diff_of_an_unknown_commit_is_404(client, params):
 
 def test_diff_needs_both_commits(client):
     assert client.get("/api/diff", params={"a": "main"}).status_code == 422
+
+
+def _demo_repo(path: Path) -> Repo:
+    """A fresh copy of the demo pair, for tests that need an empty mesh cache."""
+    repo = Repo.init(path, author="Test <test@example.com>", clock=FixedClock())
+    repo.commit(FIXTURES / "demo_a.step", "a")
+    repo.commit(FIXTURES / "demo_b.step", "b")
+    return repo
+
+
+def test_mesh_has_flat_vertices_normals_and_indices(client, demo):
+    for part in demo["repo"].parts():
+        response = client.get(f"/api/parts/{part.fingerprint_id}/mesh")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/json"
+        body = response.json()
+        assert set(body) == {"part_ref", "frame", "vertices", "normals", "indices"}
+        assert (body["part_ref"], body["frame"]) == (part.fingerprint_id, "canonical")
+        n = len(body["vertices"]) // 3
+        assert len(body["vertices"]) == len(body["normals"]) == 3 * n > 0
+        assert len(body["indices"]) % 3 == 0 and 0 <= min(body["indices"]) and max(body["indices"]) < n
+
+
+def test_mesh_box_matches_the_parts_oriented_box(client, demo):
+    repo = demo["repo"]
+    for part in repo.parts():
+        vertices = np.array(client.get(f"/api/parts/{part.fingerprint_id}/mesh").json()["vertices"]).reshape(-1, 3)
+        frame = principal_frame(repo.read_shape(part.source_ref))
+        tol = VIEW_MESH_DEFLECTION * rms_radius(frame.eigenvalues, frame.volume)
+        lo, hi = vertices.min(axis=0), vertices.max(axis=0)
+        assert np.allclose(hi - lo, part.descriptors.obb_dims, atol=tol)
+        assert np.allclose((lo + hi) / 2, -np.array(part.descriptors.centroid), atol=tol)
+
+
+def test_mesh_is_cached_outside_the_object_store_and_stable(tmp_path):
+    repo = _demo_repo(tmp_path)
+    objects = sorted(repo.objects.iterdir())
+    client = TestClient(create_app(tmp_path))
+    part = repo.parts()[0].fingerprint_id
+    first = client.get(f"/api/parts/{part}/mesh").content
+    cached = repo.root / MESH_CACHE / f"{part}.json"
+    assert cached.read_bytes() == first
+    assert client.get(f"/api/parts/{part}/mesh").content == first
+    # A second repository meshes the same part to the same vertex count.
+    other = _demo_repo(tmp_path / "other")
+    again = TestClient(create_app(tmp_path / "other")).get(f"/api/parts/{part}/mesh").json()
+    assert len(again["vertices"]) == len(client.get(f"/api/parts/{part}/mesh").json()["vertices"])
+    assert sorted(repo.objects.iterdir()) == objects
+    assert other.parts()[0].fingerprint_id == part
+
+
+@pytest.mark.parametrize("kind", ["unknown", "not-hex", "commit", "upper"])
+def test_an_unknown_part_is_404(client, demo, kind):
+    ref = {
+        "unknown": "0" * 64,
+        "not-hex": "..%2F..%2FHEAD",
+        "commit": demo["a"],
+        "upper": demo["repo"].parts()[0].fingerprint_id.upper(),
+    }[kind]
+    assert client.get(f"/api/parts/{ref}/mesh").status_code == 404
+
+
+def _snapshot(repo: Repo) -> dict[str, bytes]:
+    """Every file under .diffforge except the mesh cache, by path."""
+    cache = repo.root / "cache"
+    return {
+        str(p.relative_to(repo.root)): p.read_bytes()
+        for p in repo.root.rglob("*")
+        if p.is_file() and cache not in p.parents
+    }
+
+
+def test_serving_every_route_changes_nothing_in_the_repository(tmp_path):
+    repo = _demo_repo(tmp_path)
+    before = _snapshot(repo)
+    client = TestClient(create_app(tmp_path))
+    for path in ["/api/branches", "/api/log", "/api/commits/main", "/api/diff?a=main&b=main"]:
+        assert client.get(path).status_code == 200
+    for part in repo.parts():
+        assert client.get(f"/api/parts/{part.fingerprint_id}/mesh").status_code == 200
+    assert _snapshot(repo) == before

@@ -15,15 +15,19 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 
 from diffforge.diff import diff
 from diffforge.match import world_transforms
+from diffforge.mesh import cached_mesh
 from diffforge.model import Commit, Tree
 from diffforge.store import Repo
 from diffforge.view import color_kind, instance_changes
 
 HEX = re.compile(r"[0-9a-fA-F]+")
+# A PartRecord's fingerprint_id: a sha256. Checked before the id is used
+# in a file name, so no request can reach outside the object store.
+PART_REF = re.compile(r"[0-9a-f]{64}")
 
 
 def create_app(path: str | Path) -> FastAPI:
@@ -68,6 +72,18 @@ def create_app(path: str | Path) -> FastAPI:
             "before": _with_kinds(instances_json(tree_a), before),
             "after": _with_kinds(instances_json(tree_b), after),
         }
+
+    @app.get("/api/parts/{part_ref}/mesh")
+    def mesh(part_ref: str) -> Response:
+        """A stored part's triangle mesh in its canonical frame: place it with an instance's pose."""
+        if not PART_REF.fullmatch(part_ref):
+            raise HTTPException(404, f"no part {part_ref}")
+        try:
+            repo.read_part(part_ref)
+        except (FileNotFoundError, KeyError) as error:
+            # KeyError: the id names a commit, tree or node, which has no part fields.
+            raise HTTPException(404, f"no part {part_ref}") from error
+        return Response(cached_mesh(repo, part_ref), media_type="application/json")
 
     return app
 

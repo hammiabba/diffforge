@@ -12,10 +12,17 @@ deflection is a fraction of the part's RMS radius, so a part meshes the
 same wherever it sits and however it was drawn, and a washer gets as
 fine a mesh, relative to its size, as a housing. Single-threaded, so the
 same B-rep always gives the same mesh.
+
+Meshes are cached on disk under .diffforge/cache/, outside objects/: the
+cache is derived data, not part of content addressing, and can be
+deleted at any time.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,11 +37,15 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from diffforge.descriptors import MESH_ANGLE, canonical_frame, principal_frame, rms_radius
+from diffforge.store import Repo
 
 # Linear deflection as a fraction of the RMS radius. Ten times coarser
 # than the descriptor mesh, which needs exact third moments; on screen the
 # angular deflection (MESH_ANGLE) decides how round a hole looks.
 VIEW_MESH_DEFLECTION = 1e-2
+# Cache folder under .diffforge/. Change the version whenever the mesh
+# settings or the JSON format change, so old meshes are not served.
+MESH_CACHE = "cache/mesh-v1"
 
 
 @dataclass(frozen=True)
@@ -90,3 +101,37 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
     normals = np.concatenate(normals) @ rotation.T
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     return Mesh(vertices, normals, np.concatenate(triangles))
+
+
+def mesh_json(part_ref: str, mesh: Mesh) -> bytes:
+    """The mesh as JSON with flat arrays, ready for typed arrays in a browser.
+
+    Vertices are rounded to 0.1 micrometre and normals to 1e-5, which
+    nothing on screen can show, to roughly halve the size.
+    """
+    data = {
+        "part_ref": part_ref,
+        "frame": "canonical",
+        "vertices": np.round(mesh.vertices, 4).ravel().tolist(),
+        "normals": np.round(mesh.normals, 5).ravel().tolist(),
+        "indices": mesh.triangles.ravel().tolist(),
+    }
+    return json.dumps(data, separators=(",", ":")).encode()
+
+
+def cached_mesh(repo: Repo, part_ref: str) -> bytes:
+    """mesh_json for a stored part, from the cache or tessellated and cached.
+
+    The caller checks that part_ref names a stored PartRecord.
+    """
+    path = repo.root / MESH_CACHE / f"{part_ref}.json"
+    if path.exists():
+        return path.read_bytes()
+    data = mesh_json(part_ref, tessellate(repo.read_shape(repo.read_part(part_ref).source_ref)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a temp file and rename, so a reader never sees half a mesh.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return data

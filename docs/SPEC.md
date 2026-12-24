@@ -712,6 +712,20 @@ through the API.
     mostly looks the same either way, but a feature that breaks the
     symmetry only weakly (a hex head on a round bolt) may render turned.
 
+- **GET /api/parts/{part_ref}/mesh.** The PartRecord's mesh as JSON:
+  `{part_ref, frame: "canonical", vertices, normals, indices}`, flat
+  arrays (x, y, z per vertex and normal, three indices per triangle),
+  ready for typed arrays. Vertices are rounded to 1e-4 mm and normals to
+  1e-5. To draw an instance, apply its `pose` to this mesh. part_ref
+  must be 64 lowercase hex characters naming a stored PartRecord, else
+  404 (checked before it is used in a file name).
+- **Mesh cache.** Meshes are cached as those JSON bytes in
+  `.diffforge/cache/mesh-v1/<part_ref>.json`, written by temp file and
+  rename. The cache is derived data outside `objects/`, not part of
+  content addressing, and can be deleted at any time; the version in the
+  folder name changes whenever the mesh settings or format do. It is the
+  only thing the server writes.
+
 ## Manifest schema (what a commit stores)
 
 ```
