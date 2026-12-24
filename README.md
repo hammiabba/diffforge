@@ -37,7 +37,9 @@ the diff, and a calibration harness that measures descriptor noise
 across exports. Phase 3 part A adds three-way merge with conflict
 detection and `diffforge merge`. Part B adds a consistency check on the
 two branches' matchings, conflict resolution with `--take` and
-`--take-part`, and an interference warning after a merge.
+`--take-part`, and an interference warning after a merge. Phase 2 part
+C1 adds a read-only HTTP API for a viewer (`diffforge serve`); there is
+no frontend yet.
 
 ## Install
 
@@ -67,6 +69,7 @@ diffforge merge <branch>                # merge a branch into the current one
 diffforge merge <branch> --take theirs  # ... resolving every conflict one way
 diffforge merge <branch> --take-part bracket=ours  # ... or per part
 diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
+diffforge serve [--port 8000]           # read-only viewer API on 127.0.0.1
 ```
 
 Wherever a commit is named, a branch name or a unique commit id prefix
@@ -87,6 +90,22 @@ is in `tests/fixtures/calibration`:
 ```bash
 diffforge calibrate tests/fixtures/calibration
 ```
+
+`serve` starts a JSON API over the repository in the current directory,
+on 127.0.0.1 only, since it has no authentication. Every route is a GET
+and nothing is written except a mesh cache in `.diffforge/cache/`:
+
+```
+GET /api/branches                  branch tips and the current branch
+GET /api/log                       every commit with parents, for a graph
+GET /api/commits/<rev>             one commit and its instances, with world poses
+GET /api/diff?a=<rev>&b=<rev>      change records, and every instance with a color kind
+GET /api/parts/<part_ref>/mesh     a part's triangles in its principal-axis frame
+```
+
+A part's mesh is placed by an instance's `pose`. FastAPI also serves
+interactive docs at `/docs`. The routes and fields are specified in
+`docs/SPEC.md` (Phase 2, part C1).
 
 ## Demo
 

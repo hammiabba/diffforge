@@ -1,4 +1,4 @@
-"""Command line (spec step 6): init, commit, log, diff."""
+"""Command line (spec step 6): init, commit, log, diff; later branch, merge, serve."""
 
 import os
 import subprocess
@@ -9,6 +9,7 @@ import pytest
 from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_merge_cases import FILES as MERGE
 
+import diffforge.cli
 from diffforge.cli import main
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "demo_changelog.txt"
@@ -293,3 +294,28 @@ def test_calibrate_reports_a_bad_folder(workdir, capsys):
     code, _, err = _run(capsys, "calibrate", str(workdir))
     assert code == 1
     assert "no STEP files" in err
+
+
+def _fake_uvicorn(monkeypatch) -> list[dict]:
+    """Replace uvicorn.run with a recorder, so the test starts no server."""
+    calls = []
+    monkeypatch.setattr(diffforge.cli.uvicorn, "run", lambda app, **kwargs: calls.append({"app": app, **kwargs}))
+    return calls
+
+
+@pytest.mark.parametrize("flags, port", [([], 8000), (["--port", "8123"], 8123)])
+def test_serve_starts_the_api_on_localhost(workdir, capsys, monkeypatch, flags, port):
+    _run(capsys, "init")
+    calls = _fake_uvicorn(monkeypatch)
+    code, _, _ = _run(capsys, "serve", *flags)
+    assert code == 0
+    (call,) = calls
+    assert (call["host"], call["port"]) == ("127.0.0.1", port)
+    assert any(getattr(route, "path", None) == "/api/branches" for route in call["app"].routes)
+
+
+def test_serve_needs_a_repository(workdir, capsys, monkeypatch):
+    calls = _fake_uvicorn(monkeypatch)
+    code, _, err = _run(capsys, "serve")
+    assert (code, calls) == (1, [])
+    assert err.startswith("diffforge: not a diffforge repository")

@@ -726,6 +726,10 @@ through the API.
   folder name changes whenever the mesh settings or format do. It is the
   only thing the server writes.
 
+- **CLI.** `diffforge serve [--port 8000]` serves the repository in the
+  current directory with uvicorn, bound to 127.0.0.1: the API has no
+  authentication, so it is not offered to the network.
+
 ## Manifest schema (what a commit stores)
 
 ```

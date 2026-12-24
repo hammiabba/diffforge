@@ -1,9 +1,10 @@
-"""Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b> | merge <branch>.
+"""Command line: diffforge init | commit <step> -m <msg> | branch [name] | switch <name> | log [rev] | diff <a> <b> | merge <branch> | serve.
 
 These work on the repository in the current directory. Wherever a commit
 is named, a branch name or a unique commit id prefix is accepted.
 merge exits with 1 when conflicts are left, after printing them;
 --take ours|theirs and --take-part <name>=ours|theirs resolve them.
+serve [--port 8000] starts the read-only viewer API on this machine only.
 
 diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
@@ -15,11 +16,14 @@ import argparse
 import sys
 from pathlib import Path
 
+import uvicorn
+
 from diffforge import calibrate
 from diffforge.diff import diff
 from diffforge.match import leaves
 from diffforge.merge import Take, merge
 from diffforge.report import render, render_conflicts
+from diffforge.server import create_app
 from diffforge.store import Repo
 
 
@@ -56,6 +60,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="NAME=SIDE",
         help="resolve the conflicts on one part by taking ours or theirs (repeatable; overrides --take)",
     )
+
+    serve = commands.add_parser("serve", help="start the read-only viewer API on this repository")
+    serve.add_argument("--port", type=int, default=8000, help="port on 127.0.0.1 (default: %(default)s)")
 
     measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")
     measure.add_argument("dir", help="folder of STEP files named <part>-<source>.step")
@@ -156,6 +163,13 @@ def _take_parts(values: list[str]) -> dict[str, str]:
     return parts
 
 
+def _serve(args: argparse.Namespace) -> int:
+    # Bound to localhost: the API has no authentication, so it is not
+    # offered to the network.
+    uvicorn.run(create_app(Path.cwd()), host="127.0.0.1", port=args.port)
+    return 0
+
+
 def _calibrate(args: argparse.Namespace) -> int:
     measurements = calibrate.measure(calibrate.load_samples(args.dir))
     calibrate.write_csv(measurements, args.csv)
@@ -172,6 +186,7 @@ COMMANDS = {
     "log": _log,
     "diff": _diff,
     "merge": _merge,
+    "serve": _serve,
     "calibrate": _calibrate,
 }
 
