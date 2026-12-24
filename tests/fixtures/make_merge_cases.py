@@ -28,6 +28,9 @@ BRACKET_HOLE_RADIUS = 3.0
 BRACKET_HOLE_RESHAPED = 4.0
 BRACKET_MOVE = (5, 0, 0)
 BRACKET_MOVE_OTHER = (0, 6, 0)
+# Over the hole where bolt_added puts bolt_3 (ADDED_BOLT_AT), so the
+# bracket's foot sits on the bolt head: a clean merge that interferes.
+BRACKET_MOVE_ONTO_BOLT = (-90, -38, 0)
 
 PIN_AT = (-40, 20, 4)
 PIN_RADIUS = 4
@@ -59,6 +62,7 @@ CHANGES = {
     "bolt_added",
     "bolt_added_elsewhere",
     "bolt_added_other_name",
+    "bracket_moved_onto_bolt",
 }
 
 OURS_DISJOINT = {"bracket_moved", "plate_renamed", "pin_aluminium"}
@@ -88,6 +92,7 @@ VARIANTS = {
     # their bytes (OCC numbers occurrences per process, in write order).
     "bolt_added_elsewhere": {"bolt_added_elsewhere"},
     "bolt_added_other_name": {"bolt_added_other_name"},
+    "bracket_moved_onto_bolt": {"bracket_moved_onto_bolt"},
 }
 assert all(changes <= CHANGES for changes in VARIANTS.values())
 
@@ -120,6 +125,8 @@ def build(changes: set[str]) -> cq.Assembly:
         bracket_at = _add(bracket_at, BRACKET_MOVE)
     if "bracket_moved_other" in changes:
         bracket_at = _add(bracket_at, BRACKET_MOVE_OTHER)
+    if "bracket_moved_onto_bolt" in changes:
+        bracket_at = _add(bracket_at, BRACKET_MOVE_ONTO_BOLT)
     assembly.add(_bracket(hole), name="bracket", loc=cq.Location(bracket_at))
 
     length = PIN_LONGER if "pin_longer" in changes else PIN_LENGTH

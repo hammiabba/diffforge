@@ -30,6 +30,7 @@ EXPECTED_RECORD = {
     "bolt_added": ("added", "bolt_3"),
     "bolt_added_elsewhere": ("added", "bolt_3"),
     "bolt_added_other_name": ("added", "bolt_4"),
+    "bracket_moved_onto_bolt": ("moved", "bracket"),
 }
 
 
