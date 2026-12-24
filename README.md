@@ -38,8 +38,9 @@ across exports. Phase 3 part A adds three-way merge with conflict
 detection and `diffforge merge`. Part B adds a consistency check on the
 two branches' matchings, conflict resolution with `--take` and
 `--take-part`, and an interference warning after a merge. Phase 2 part
-C1 adds a read-only HTTP API for a viewer (`diffforge serve`); there is
-no frontend yet.
+C1 adds a read-only HTTP API for a viewer (`diffforge serve`), and part
+C2 the viewer itself: a history graph, a 3D diff and the changelog in
+the browser.
 
 ## Install
 
@@ -69,7 +70,7 @@ diffforge merge <branch>                # merge a branch into the current one
 diffforge merge <branch> --take theirs  # ... resolving every conflict one way
 diffforge merge <branch> --take-part bracket=ours  # ... or per part
 diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
-diffforge serve [--port 8000]           # read-only viewer API on 127.0.0.1
+diffforge serve [--port 8000]           # viewer and read-only API on 127.0.0.1
 ```
 
 Wherever a commit is named, a branch name or a unique commit id prefix
@@ -106,6 +107,43 @@ GET /api/parts/<part_ref>/mesh     a part's triangles in its principal-axis fram
 A part's mesh is placed by an instance's `pose`. FastAPI also serves
 interactive docs at `/docs`. The routes and fields are specified in
 `docs/SPEC.md` (Phase 2, part C1).
+
+## Viewer
+
+A browser viewer in `web/` (React, three.js, TypeScript, Vite): the
+commit graph on the left, the diff in 3D in the middle, the changelog on
+the right. It opens on the current branch's tip (B) against its parent
+(A); click two commits in the graph to compare others.
+
+[screenshot placeholder]
+
+Colors: added green, removed red (A, see-through), moved blue (B solid,
+A as a faint ghost), geometry changed yellow, material changed orange,
+ambiguous purple, unchanged light grey. A renamed part stays grey and
+gets a label with its old name. Hovering a changelog line highlights its
+parts; clicking a part highlights its lines. "show unchanged" hides the
+parts nothing happened to, and "Fit to view" frames the model again.
+
+Build it once (Node 22.12 or newer; versions are pinned in
+`web/package-lock.json`), then `serve` picks it up from `web/dist`:
+
+```bash
+cd web && npm ci && npm run build && cd ..
+cd path/to/your/repository
+diffforge serve                 # open http://127.0.0.1:8000
+```
+
+The build bundles everything, so the page loads nothing from the
+internet. `web/dist` is not committed; CI builds it.
+
+For development, run the API and Vite side by side. Vite reloads on
+every change and forwards `/api` to port 8000:
+
+```bash
+diffforge serve                 # in the repository, terminal 1
+cd web && npm run dev           # terminal 2, open the URL it prints
+npm test                        # vitest: colors, poses, graph layout, links
+```
 
 ## Demo
 
