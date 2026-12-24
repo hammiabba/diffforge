@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fixtures.make_match_cases import FILES as CASES
-from fixtures.make_merge_cases import BRACKET_MOVE, FILES, VARIANTS
+from fixtures.make_merge_cases import ADDED_BOLT, ADDED_BOLT_AT, ADDED_BOLT_ELSEWHERE, BRACKET_MOVE, FILES, VARIANTS
 from fixtures.make_subassembly_cases import FILES as SUB
 from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, WRAPPER
 
@@ -230,15 +230,14 @@ def test_disjoint_changes_merge_cleanly_and_each_side_sees_the_other(repo):
     assert diff(repo, merged, _expected(repo, "disjoint_merged")) == []
 
 
-def test_the_same_bolt_added_in_different_places_is_a_conflict(repo):
-    base, ours_id, theirs_id = _fork(repo, "bolt_added", "bolt_added_elsewhere")
-    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
-    assert conflict.kind == "added"
-    assert conflict.base_ref is None
-    assert [r.kind for r in conflict.ours] == [r.kind for r in conflict.theirs] == ["added"]
-    (moved,) = conflict.differences
-    assert moved.kind == "moved"
-    assert moved.detail["distance_mm"] == pytest.approx(120.0)  # bolt_3 at x = -60 on one side, +60 on the other
+def test_the_same_bolt_added_in_two_different_holes_is_two_bolts(repo):
+    base, ours_id, theirs_id, merged = _merge_commit(repo, "bolt_added", "bolt_added_elsewhere")
+    assert _named(repo, base, merged) == [("added", "bolt_3"), ("added", "bolt_3")]
+    # From each side, the merge adds exactly the other side's bolt, where it put it.
+    assert _changes(repo, ours_id, merged) == _changes(repo, base, theirs_id)
+    assert _changes(repo, theirs_id, merged) == _changes(repo, base, ours_id)
+    holes = sorted(tuple(round(row[3]) for row in leaf.placement[:3]) for leaf in leaves(repo, merged) if leaf.name == ADDED_BOLT)
+    assert holes == sorted([ADDED_BOLT_AT, ADDED_BOLT_ELSEWHERE])
 
 
 def test_an_added_subassembly_is_added_with_its_parts(repo):
@@ -394,17 +393,6 @@ def test_report_shows_a_removal_against_a_change(repo):
         "  washer: removed on one branch, changed on the other\n"
         "    ours:   removed\n"
         "    theirs: moved 10.0 mm -Y\n"
-    )
-
-
-def test_report_shows_how_two_additions_differ(repo):
-    assert _report(repo, "bolt_added", "bolt_added_elsewhere") == (
-        "1 conflict; no merge commit written.\n"
-        "\n"
-        "  bolt_3: added on both branches, differently\n"
-        "    ours:   added\n"
-        "    theirs: added\n"
-        "    theirs differs from ours: moved 120.0 mm +X\n"
     )
 
 

@@ -11,9 +11,9 @@ geometry_changed, renamed, material_changed):
 - removed on one side and changed on the other: a conflict;
 - removed on one side and untouched or removed on the other: removed.
 
-Parts added on both branches are matched against each other with the
-same matcher (D6): a match with no differences is added once, a match
-that differs is a conflict, and unmatched additions are all added.
+Parts added on both branches (D6): identical parts in the same place are
+added once, identical parts in different places are both added, and a
+different part added in place of the other side's addition is a conflict.
 
 What cannot be identified cannot be merged: an ambiguous record on
 either side is a conflict for every instance it lists, and so is a
@@ -214,6 +214,34 @@ class _Side:
         return np.linalg.inv(self.reference(n)) @ np.array(self.moved(n).detail["motion"])
 
 
+def _coincident(ours: dict[int, Leaf], theirs: dict[int, Leaf]) -> list[tuple[int, int]]:
+    """(ours, theirs) additions of identical parts in the same place, in base terms.
+
+    The same place means the canonical poses agree within the move
+    tolerances, with symmetry discounted, as for two moves of one part.
+    Only a pair that coincides with nothing else is taken; two identical
+    parts in one place on one side are left to the matcher.
+    """
+    hits = [
+        (o, t)
+        for o, a in ours.items()
+        for t, b in theirs.items()
+        if not _geometry_differences(a, b) and _same_place(a, b)
+    ]
+    count_o = defaultdict(int)
+    count_t = defaultdict(int)
+    for o, t in hits:
+        count_o[o] += 1
+        count_t[t] += 1
+    return [(o, t) for o, t in hits if count_o[o] == 1 and count_t[t] == 1]
+
+
+def _same_place(a: Leaf, b: Leaf) -> bool:
+    """Whether two parts of one shape sit in the same place: canonical poses, symmetry discounted."""
+    distance, _, rotation = _motion(a, b, reshaped=False)
+    return not _is_move(distance, rotation)
+
+
 @dataclass
 class _Draft:
     """A node of the merged tree while it is being built."""
@@ -339,12 +367,7 @@ class _Merge:
         The parts keep their base shape here, so their canonical poses
         compare directly, with symmetry discounted as in the diff.
         """
-        for x in base_leaves:
-            leaf = self.ours.c.before[x]
-            distance, _, rotation = _motion(_moved_by(m1, leaf), _moved_by(m2, leaf), reshaped=False)
-            if _is_move(distance, rotation):
-                return False
-        return True
+        return all(_same_place(_moved_by(m1, self.ours.c.before[x]), _moved_by(m2, self.ours.c.before[x])) for x in base_leaves)
 
     def _apply_leaf(self, x: int, chosen: dict[str, _Side]) -> None:
         draft = self.drafts[x]
@@ -375,25 +398,48 @@ class _Merge:
     # --- additions ----------------------------------------------------------
 
     def _additions(self) -> None:
+        """Parts added on both branches: one part when they are the same addition, else both.
+
+        Identical parts are the same addition only when they sit in the
+        same place: the same bolt in two different holes is two bolts. The
+        remaining additions are matched with the step 5 matcher; a pair of
+        different shapes is the same addition made differently, a conflict.
+        """
         # An addition that is a candidate of an ambiguous match is already
         # part of that conflict.
         ours = {y: self.ours.in_base_terms(y) for y in sorted(self.ours.added) if y not in self.ours.blocked_after}
         theirs = {y: self.theirs.in_base_terms(y) for y in sorted(self.theirs.added) if y not in self.theirs.blocked_after}
+        coincident = _coincident(ours, theirs)
+        for o, t in coincident:
+            self._added_pair(o, t, _pair_records(ours[o], theirs[t]), ambiguous=False)
+        for o, _ in coincident:
+            del ours[o]
+        for _, t in coincident:
+            del theirs[t]
+
         result = match(list(ours.values()), list(theirs.values()))
-        # An ambiguous pick is still a pairing of two additions: if it is
-        # not clean, it conflicts like any other.
         for pair in result.matched + result.ambiguous:
-            differences = _pair_records(ours[pair.before], theirs[pair.after])
-            if differences or pair in result.ambiguous:
-                self.conflicts.append(
-                    Conflict("added", None, (self.ours.added[pair.before],), (self.theirs.added[pair.after],), tuple(differences))
-                )
-            else:
+            a, b = ours[pair.before], theirs[pair.after]
+            if not _geometry_differences(a, b):
+                # Identical parts in different places (the coincident ones
+                # were paired above): two parts, whichever pick the matcher made.
                 self._place(self.ours, "ours", pair.before)
+                self._place(self.theirs, "theirs", pair.after)
+            else:
+                # An ambiguous pick is still a pairing of two additions: if
+                # it is not clean, it conflicts like any other.
+                self._added_pair(pair.before, pair.after, _pair_records(a, b), pair in result.ambiguous)
         for y in result.removed:  # added on ours only
             self._place(self.ours, "ours", y)
         for y in result.added:  # added on theirs only
             self._place(self.theirs, "theirs", y)
+
+    def _added_pair(self, o: int, t: int, differences: list[ChangeRecord], ambiguous: bool) -> None:
+        """Ours' addition o and theirs' t taken as one part: added once if they agree, else a conflict."""
+        if differences or ambiguous:
+            self.conflicts.append(Conflict("added", None, (self.ours.added[o],), (self.theirs.added[t],), tuple(differences)))
+        else:
+            self._place(self.ours, "ours", o)
 
     def _place(self, side: _Side, label: str, y: int) -> None:
         """Add side's new leaf y, and any new subassemblies around it, to the merged tree.

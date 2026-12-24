@@ -501,14 +501,21 @@ interference check, the APS Viewer, FastAPI.
   dropped. Subassembly names are not compared by the diff, so a renamed
   subassembly keeps its base name (limitation).
 - **Additions (D6).** Each side's added leaves are put in base terms (the
-  side's moves of the subassembly they hang on taken out) and matched,
-  ours' against theirs', with the step 5 matcher. A matched pair with no
-  differences (the diff's per-pair records) is added once, from ours; a
-  pair with differences, or an ambiguous pick, is a conflict (kind
-  `added`, with the differences); unmatched additions are all added.
-  Because identical instances are always paired by displacement, the
-  same part added in two different places on the two branches is a
-  conflict, not two parts.
+  side's moves of the subassembly they hang on taken out). Then:
+  - Identical parts (descriptors pass `mismatches()` apart from face and
+    edge counts) are the same addition only if their world poses match:
+    canonical poses within MOVE_TOL_MM and ROTATION_TOL_DEG, symmetry
+    discounted. Such a pair is added once, from ours, if it has no other
+    differences (the diff's per-pair records: name, material), and is a
+    conflict (kind `added`) if it has. A pair is taken only when neither
+    part coincides with another addition.
+  - The rest are matched, ours' against theirs', with the step 5 matcher.
+    A matched or ambiguous pair of identical parts is in two different
+    places (coincident ones were taken above), so both are added: the
+    same bolt in two different holes is two bolts. A pair of different
+    shapes, or an ambiguous pick of one, is the same addition made
+    differently: a conflict (kind `added`, with the differences).
+    Unmatched additions are all added.
   - An added leaf hangs on the base subassembly its side's parent
     matches; new subassemblies between (an added group) are created with
     it, with the side's local transforms. The node hung on the base
@@ -710,7 +717,8 @@ tagged with the phase where it gets built.
     auto-resolves.
   - If both branches add a new part, run the matcher on A's additions
     against B's additions. The same part added at the same place on both
-    merges into one instance, not two duplicates.
+    merges into one instance, not two duplicates; the same part added at
+    two different places is two parts.
 
 ## What it does
 

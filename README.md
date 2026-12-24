@@ -167,9 +167,11 @@ and per attribute (moved, geometry, name, material):
 - The same attribute changed differently on the two branches is a
   conflict, and so is a part removed on one branch and changed on the
   other.
-- Parts added on both branches are matched against each other: the same
-  part at the same place is added once, a match that differs is a
-  conflict, and the rest are all added.
+- Parts added on both branches are compared: the same part at the same
+  place is added once, and the same part at two different places (one
+  bolt in two different holes) is two parts. A different part added in
+  place of the other branch's addition is a conflict, and the rest are
+  all added.
 - A part the matcher could not identify (ambiguous) or whose grouping
   changed on either branch (restructured) is a conflict.
 
@@ -212,9 +214,6 @@ $ diffforge merge other
 - Merge conflicts on any restructure. A branch that flattens or regroups
   subassemblies can't be merged yet, even if the other branch did not
   touch those parts.
-- The same part added at two different places on the two branches is a
-  conflict, not two new parts: identical parts are always paired by
-  position, and the pair then differs by a move.
 - A renamed subassembly keeps its base name in a merge. The diff reports
   names of parts only, so a subassembly rename is not seen.
 - A criss-cross history (two branches that merged each other) has more
