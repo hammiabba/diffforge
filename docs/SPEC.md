@@ -749,6 +749,23 @@ writing.
   line are the sorted instance ids its records touch on each side, by
   the same rule as the per-instance `changes`, so a moved subassembly's
   line names its parts and an ambiguous tie names every candidate.
+- **Build.** Versions are pinned exactly in `web/package.json` with a
+  lockfile. Everything is bundled by `npm run build` into `web/dist`, so
+  nothing loads from a CDN at runtime. `web/dist` is built, not committed.
+  Pure logic (colors, poses, graph layout, line/part links) is in plain
+  modules with vitest tests; components only wire it to React and three.js.
+- **Layout.** History graph on the left, 3D view in the centre,
+  changelog on the right.
+- **Colors (`colors.ts`).** B is the model on screen: every B leaf is
+  drawn solid in its color kind's color: added green, moved blue,
+  geometry_changed yellow, material_changed orange, ambiguous purple,
+  unchanged light grey. renamed keeps the unchanged grey and gets a name
+  label (any B leaf whose `changes` include renamed is labelled). From A
+  only what is gone or moved away is drawn: a removed leaf in
+  semi-transparent red, and a faint blue ghost of any A leaf whose
+  `changes` include moved, so a part both moved and reshaped (yellow in
+  B) still shows where it was. The "show unchanged" toggle hides B leaves
+  whose kind is unchanged or renamed.
 
 ## Manifest schema (what a commit stores)
 

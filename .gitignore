@@ -15,3 +15,6 @@ htmlcov/
 
 # macOS
 .DS_Store
+
+# Viewer frontend
+node_modules/
