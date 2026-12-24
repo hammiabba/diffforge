@@ -244,7 +244,7 @@ def test_merge_warns_about_parts_it_puts_into_each_other(workdir, capsys):
     assert code == 0
     assert out.endswith(
         "] Merge variant into main\n"
-        "warning: bolt_3 and bracket interfere: their boxes overlap in the merge but on neither branch\n"
+        "warning: bolt_3 and bracket interfere: they share 269.4 mm³ in the merge but overlapped on neither branch\n"
     )
 
 

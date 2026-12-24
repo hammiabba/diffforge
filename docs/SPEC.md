@@ -624,11 +624,19 @@ Viewer, FastAPI.
   warning when its boxes overlap in the merge and, on each branch, either
   one of the two parts is missing or their boxes did not overlap there.
   So parts that already touched, or that one branch put into each other
-  itself, are not reported; the merge's own doing is. Warnings
-  (`MergeResult.interferences`, each naming the two parts) never block or
-  change the commit, and are not conflicts. The CLI prints one line per
-  warning after the commit line: "warning: bolt_3 and bracket interfere:
-  their boxes overlap in the merge but on neither branch", and exits 0.
+  itself, are not reported; the merge's own doing is. Boxes overlap where
+  parts only touch, so each pair left over is intersected exactly
+  (`BRepAlgoAPI_Common` on the stored B-reps placed in the world) and is
+  a warning only when the shared volume is above
+  INTERFERENCE_MIN_VOLUME_MM3 = 1e-3 (touching parts share exactly 0 in
+  the fixtures). The excusing test on the branches stays box-only, so a
+  pair whose boxes already overlapped on a branch without sharing volume
+  is not reported even if the merge pushes them into each other. Warnings
+  (`MergeResult.interferences`, each naming the two parts and the shared
+  volume) never block or change the commit, and are not conflicts. The
+  CLI prints one line per warning after the commit line: "warning: bolt_3
+  and bracket interfere: they share 269.4 mm³ in the merge but overlapped
+  on neither branch", and exits 0.
 
 ## Manifest schema (what a commit stores)
 
@@ -829,9 +837,9 @@ tagged with the phase where it gets built.
    Git. Identical additions on both branches merge into one instance.
    - *Named limitation:* disjoint part sets can still conflict physically
      (branch A moves the bracket, branch B adds bolts through the old hole
-     position: clean merge, wrong assembly). A bounding-box interference
-     check after merge catches the crude version (built in Phase 3 part B,
-     as warnings).
+     position: clean merge, wrong assembly). An interference check after
+     merge catches this (built in Phase 3 part B, as warnings): boxes
+     find candidate pairs, an exact intersection confirms them.
 5. **History.** Version graph UI plus a Git-shaped CLI
    (`init / commit / branch / diff / merge / log`).
 

@@ -130,7 +130,7 @@ class MergeResult:
     base: str  # the merge base
     conflicts: tuple[Conflict, ...] = ()  # left unresolved
     resolved: tuple[Resolution, ...] = ()
-    # Parts whose boxes overlap in the merge but on neither branch: warnings, not conflicts.
+    # Parts that share volume in the merge but overlapped on neither branch: warnings, not conflicts.
     interferences: tuple[Interference, ...] = ()
 
 
@@ -174,6 +174,7 @@ def merge(repo: Repo, theirs: str, take: Take | None = None) -> MergeResult:
     message = merge_message(theirs, repo.current_branch(), outcome.resolved)
     commit = repo.commit_merge(tree, theirs_id, message)
     warnings = new_interferences(
+        repo,
         node_leaves(repo, outcome.nodes), outcome.origins, leaves(repo, ours_id), leaves(repo, theirs_id)
     )
     return MergeResult("merged", commit.id, base, (), outcome.resolved, tuple(warnings))

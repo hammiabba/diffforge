@@ -1,13 +1,12 @@
-"""Bounding-box interference between placed parts.
+"""Interference between placed parts.
 
 A clean merge can still be physically wrong: one branch moves a bracket
-into the place where the other adds a bolt. This catches the crude
-version of that with boxes, not exact geometry, so it can report parts
-that only come close and never proves two parts are clear of each other
-beyond their boxes.
-
-Each part is boxed in its principal-axis frame, with the oriented box
-the descriptors already measure, placed by the part's world pose.
+into the place where the other adds a bolt. Boxes find the candidates
+cheaply: each part is boxed in its principal-axis frame, with the
+oriented box the descriptors already measure, placed by the part's world
+pose. Boxes also overlap where parts only touch or come close, so each
+candidate pair of a merge is then intersected exactly from the stored
+B-reps, and only a shared volume above a threshold is reported.
 """
 
 from __future__ import annotations
@@ -16,14 +15,26 @@ from dataclasses import dataclass
 from itertools import combinations
 
 import numpy as np
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+from OCP.BRepGProp import BRepGProp
+from OCP.gp import gp_Trsf
+from OCP.GProp import GProp_GProps
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS_Shape
 
 from diffforge.descriptors import EIGEN_GAP_TOL
 from diffforge.diff import MOVE_TOL_MM
 from diffforge.match import Leaf
+from diffforge.store import Repo
 
 # Boxes must overlap by more than this along every axis to interfere, so
 # faces that touch (a bracket standing on a plate) are not interference.
 INTERFERENCE_TOL_MM = MOVE_TOL_MM
+# Two parts interfere when they share more than this volume. Parts that
+# only touch share none (the fixtures' bracket on its plate gives exactly
+# 0), so this only has to stay above boolean round-off. A cube 0.1 mm on
+# a side.
+INTERFERENCE_MIN_VOLUME_MM3 = 1e-3
 
 
 @dataclass(frozen=True)
@@ -97,23 +108,49 @@ def overlapping_pairs(leaves: list[Leaf]) -> set[tuple[int, int]]:
     }
 
 
+def placed_shape(repo: Repo, leaf: Leaf) -> TopoDS_Shape:
+    """The part's stored B-rep, moved from its definition frame to where the instance sits in the world."""
+    trsf = gp_Trsf()
+    trsf.SetValues(*(float(v) for v in np.array(leaf.placement)[:3].ravel()))
+    return repo.read_shape(repo.read_part(leaf.part_ref).source_ref).Moved(TopLoc_Location(trsf))
+
+
+def common_volume(a: TopoDS_Shape, b: TopoDS_Shape) -> float:
+    """Volume two solids share, mm^3, from an exact boolean intersection."""
+    common = BRepAlgoAPI_Common(a, b)
+    if not common.IsDone():
+        raise ValueError("could not intersect two parts for the interference check")
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(common.Shape(), props)
+    return props.Mass()
+
+
 @dataclass(frozen=True)
 class Interference:
-    """Two parts of a merge whose boxes overlap, where they did not on either branch."""
+    """Two parts of a merge that share volume, where their boxes did not overlap on either branch."""
 
     parts: tuple[str, str]  # their names in the merge, sorted
+    volume_mm3: float  # the volume they share in the merge
 
 
 def new_interferences(
-    merged: list[Leaf], origins: tuple[tuple[int | None, int | None], ...], ours: list[Leaf], theirs: list[Leaf]
+    repo: Repo,
+    merged: list[Leaf],
+    origins: tuple[tuple[int | None, int | None], ...],
+    ours: list[Leaf],
+    theirs: list[Leaf],
 ) -> list[Interference]:
-    """Overlaps the merge made: pairs that overlap in `merged` but in neither parent.
+    """Overlaps the merge made: pairs that interfere in `merged` but overlapped in neither parent.
 
     origins[i] is merged instance i's instance in ours and in theirs (None
     where that side lacks it). A pair is excused when both parts exist on
-    one branch and overlap there too: two parts that touched before the
-    merge, or that the branch itself put into each other, are not news.
+    one branch and their boxes overlap there too: two parts that touched
+    before the merge, or that the branch itself put into each other, are
+    not news. A pair left over is intersected exactly, and reported only
+    when the shared volume is above INTERFERENCE_MIN_VOLUME_MM3, so boxes
+    that overlap where parts merely touch give no warning.
     """
+    by_id = {leaf.instance_id: leaf for leaf in merged}
     names = {leaf.instance_id: leaf.name for leaf in merged}
     before = (overlapping_pairs(ours), overlapping_pairs(theirs))
     found = []
@@ -123,6 +160,9 @@ def new_interferences(
             a, b = origins[p][side], origins[q][side]
             if a is not None and b is not None and (min(a, b), max(a, b)) in pairs:
                 excused = True
-        if not excused:
-            found.append(Interference(tuple(sorted((names[p], names[q])))))
+        if excused:
+            continue
+        volume = common_volume(placed_shape(repo, by_id[p]), placed_shape(repo, by_id[q]))
+        if volume > INTERFERENCE_MIN_VOLUME_MM3:
+            found.append(Interference(tuple(sorted((names[p], names[q]))), volume))
     return sorted(found, key=lambda i: i.parts)

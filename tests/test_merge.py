@@ -3,9 +3,19 @@
 import dataclasses
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 from fixtures.make_match_cases import FILES as CASES
-from fixtures.make_merge_cases import ADDED_BOLT, ADDED_BOLT_AT, ADDED_BOLT_ELSEWHERE, BRACKET_MOVE, FILES, VARIANTS
+from fixtures.make_merge_cases import (
+    ADDED_BOLT,
+    ADDED_BOLT_AT,
+    ADDED_BOLT_ELSEWHERE,
+    BRACKET_AT,
+    BRACKET_MOVE,
+    BRACKET_MOVE_ONTO_BOLT,
+    FILES,
+    VARIANTS,
+)
 from fixtures.make_subassembly_cases import FILES as SUB
 from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, MOUNT_RENAMED, WRAPPER
 
@@ -537,11 +547,28 @@ def test_a_side_must_be_ours_or_theirs():
 # --- interference -----------------------------------------------------------------
 
 
+def _bolt_head_under_bracket_mm3() -> float:
+    """Volume bolt_3's head shares with the bracket moved onto it, from the fixture's geometry.
+
+    The head is a disc of radius 5, 4 mm tall, centred at y = -35 (the
+    bolt at ADDED_BOLT_AT). The bracket, 12 mm deep in Y and centred at
+    y = BRACKET_AT + BRACKET_MOVE_ONTO_BOLT = -38, covers the head up to
+    y = -32, so the disc loses the segment beyond a chord 3 mm from its
+    centre. The bracket's hole is higher up and misses the head.
+    """
+    radius, height = 5.0, 4.0
+    bracket_edge = BRACKET_AT[1] + BRACKET_MOVE_ONTO_BOLT[1] + 12 / 2
+    d = bracket_edge - ADDED_BOLT_AT[1]
+    segment = radius**2 * np.arccos(d / radius) - d * np.sqrt(radius**2 - d**2)
+    return height * (np.pi * radius**2 - segment)
+
+
 def test_a_bracket_moved_onto_a_bolt_added_on_the_other_branch_is_one_warning(repo):
     _fork(repo, "bracket_moved_onto_bolt", "bolt_added")
     result = merge(repo, "theirs")
     assert (result.status, result.conflicts) == ("merged", ())
     assert [i.parts for i in result.interferences] == [("bolt_3", "bracket")]
+    assert result.interferences[0].volume_mm3 == pytest.approx(_bolt_head_under_bracket_mm3(), rel=1e-6)
 
 
 @pytest.mark.parametrize(

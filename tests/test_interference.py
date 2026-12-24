@@ -1,4 +1,4 @@
-"""Bounding-box interference: oriented boxes around placed parts, and the overlap test."""
+"""Interference: oriented boxes around placed parts, the overlap test, and exact shared volume."""
 
 from datetime import datetime, timezone
 
@@ -10,7 +10,15 @@ from OCP.TopAbs import TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
 
-from diffforge.interference import Box, boxes_overlap, overlapping_pairs, world_box
+from diffforge.interference import (
+    INTERFERENCE_MIN_VOLUME_MM3,
+    Box,
+    boxes_overlap,
+    common_volume,
+    overlapping_pairs,
+    placed_shape,
+    world_box,
+)
 from diffforge.match import leaves
 from diffforge.store import Repo
 
@@ -81,3 +89,14 @@ def test_box_overlaps_in_the_base_assembly(base_leaves):
     # plate it stands on: boxes overlap where parts merely touch, which is
     # why a merge reports only overlaps that neither branch had.
     assert pairs == {("base_plate", "bolt_1"), ("base_plate", "bolt_2"), ("base_plate", "bracket")}
+
+
+def test_shared_volume_tells_parts_that_touch_from_parts_that_pass_through(base_leaves):
+    # Both pairs overlap as boxes. The bracket stands on the plate and
+    # shares nothing; a bolt shaft (radius 3) passes through the 8 mm
+    # plate, whose holes are not modelled.
+    repo, parts = base_leaves
+    by_name = {leaf.name: leaf for leaf in parts}
+    plate = placed_shape(repo, by_name["base_plate"])
+    assert common_volume(plate, placed_shape(repo, by_name["bracket"])) <= INTERFERENCE_MIN_VOLUME_MM3
+    assert common_volume(plate, placed_shape(repo, by_name["bolt_1"])) == pytest.approx(np.pi * 3**2 * 8, rel=1e-6)
