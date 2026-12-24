@@ -26,7 +26,7 @@ import { fetchMesh } from "./api";
 import { xrayOutline } from "./colors";
 import { meshCache } from "./meshes";
 import { poseToElements } from "./pose";
-import type { SceneItem } from "./scene";
+import { type SceneItem, shownLabels } from "./scene";
 
 const getMesh = meshCache(fetchMesh);
 const geometries = new Map<string, Promise<BufferGeometry>>();
@@ -93,6 +93,12 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
   const fitted = useRef<string | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  // Read by the pointer handlers, which are set up once.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const highlightedRef = useRef(highlighted);
+  highlightedRef.current = highlighted;
+  const hovered = useRef<string | null>(null);
 
   // The renderer, camera and controls live as long as the component.
   useEffect(() => {
@@ -143,19 +149,35 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
     // Picking: the nearest solid part under the pointer, else the nearest ghost.
     const down = new Vector2();
     const raycaster = new Raycaster();
-    const onDown = (e: PointerEvent) => down.set(e.clientX, e.clientY);
-    const onUp = (e: PointerEvent) => {
-      if (down.distanceTo(new Vector2(e.clientX, e.clientY)) > CLICK_SLOP_PX) return;
+    const partAt = (e: PointerEvent): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
       const ndc = new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const hits = raycaster.intersectObjects(parts.children, false);
       const solid = hits.find((hit) => ((hit.object as Mesh).material as MeshStandardMaterial).opacity === 1);
       const hit = solid ?? hits[0];
-      onPickRef.current(hit ? (hit.object.userData.key as string) : null);
+      return hit ? (hit.object.userData.key as string) : null;
+    };
+    const onDown = (e: PointerEvent) => down.set(e.clientX, e.clientY);
+    const onUp = (e: PointerEvent) => {
+      if (down.distanceTo(new Vector2(e.clientX, e.clientY)) > CLICK_SLOP_PX) return;
+      onPickRef.current(partAt(e));
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons !== 0) return; // orbiting
+      const key = partAt(e);
+      if (key === hovered.current) return;
+      hovered.current = key;
+      applyLabels(parts, shownLabels(itemsRef.current, highlightedRef.current, key));
+    };
+    const onLeave = () => {
+      hovered.current = null;
+      applyLabels(parts, shownLabels(itemsRef.current, highlightedRef.current, null));
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointermove", onMove);
+    renderer.domElement.addEventListener("pointerleave", onLeave);
 
     stage.current = { renderer, labels, scene, camera, controls, parts };
     return () => {
@@ -164,6 +186,8 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
       controls.dispose();
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
+      renderer.domElement.removeEventListener("pointerleave", onLeave);
       clearParts(parts);
       renderer.dispose();
       el.removeChild(renderer.domElement);
@@ -188,6 +212,7 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
         clearParts(s.parts);
         items.forEach((item, i) => s.parts.add(partMesh(item, ...found[i])));
         applyHighlight(s.parts, highlighted);
+        applyLabels(s.parts, shownLabels(items, highlighted, hovered.current));
         if (fitted.current !== diffKey) {
           fitted.current = diffKey;
           fit(s);
@@ -201,7 +226,9 @@ export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPi
   }, [items, diffKey, onError]);
 
   useEffect(() => {
-    if (stage.current) applyHighlight(stage.current.parts, highlighted);
+    if (!stage.current) return;
+    applyHighlight(stage.current.parts, highlighted);
+    applyLabels(stage.current.parts, shownLabels(itemsRef.current, highlighted, hovered.current));
   }, [highlighted]);
 
   useEffect(() => {
@@ -264,6 +291,14 @@ function applyHighlight(parts: Group, highlighted: Set<string>) {
   for (const child of parts.children) {
     const material = (child as Mesh).material as MeshStandardMaterial;
     material.emissive.copy(highlighted.has(child.userData.key) ? HIGHLIGHT : NO_GLOW);
+  }
+}
+
+function applyLabels(parts: Group, shown: Set<string>) {
+  for (const child of parts.children) {
+    for (const extra of child.children) {
+      if (extra instanceof CSS2DObject) extra.visible = shown.has(child.userData.key);
+    }
   }
 }
 

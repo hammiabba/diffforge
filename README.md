@@ -119,8 +119,8 @@ the right. It opens on the current branch's tip (B) against its parent
 
 Colors: added green, removed red (A, see-through), moved blue (B solid,
 A as a faint ghost), geometry changed yellow, material changed orange,
-ambiguous purple, unchanged light grey. A renamed part stays grey and
-gets a label with its old name. Hovering a changelog line highlights its
+ambiguous purple, unchanged light grey. A renamed part stays grey;
+hover it or its changelog line to see a label with its old name. Hovering a changelog line highlights its
 parts; clicking a part highlights its lines. "show unchanged" hides the
 parts nothing happened to, and "Fit to view" frames the model again.
 

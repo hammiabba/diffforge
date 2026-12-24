@@ -41,3 +41,14 @@ export function sceneItems(diff: Diff, showUnchanged: boolean): SceneItem[] {
   diff.after.forEach((instance) => add("after", instance));
   return items;
 }
+
+/**
+ * The keys of the parts whose labels are shown: labels would cover parts and
+ * each other if all were on, so a label shows only while its part is under
+ * the pointer or highlighted (its changelog line hovered, or it was clicked).
+ */
+export function shownLabels(items: SceneItem[], highlighted: Set<string>, hovered: string | null): Set<string> {
+  return new Set(
+    items.filter((item) => item.label !== null && (item.key === hovered || highlighted.has(item.key))).map((item) => item.key),
+  );
+}

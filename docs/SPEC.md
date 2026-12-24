@@ -791,7 +791,9 @@ writing.
 - **3D view (`scene.ts`, `Viewer3D.tsx`).** For the selected pair the
   viewer fetches `/api/diff?a=&b=` and draws, per `colors.ts`, every leaf
   with a look (subassemblies have no mesh). A renamed part's label reads
-  "bolt_m5 (was bolt)". Z is up, as in CAD. Orbit controls; the camera
+  "bolt_m5 (was bolt)" and shows only while the part is under the
+  pointer or highlighted (its changelog line hovered, or it was clicked),
+  so labels never pile up over the model. Z is up, as in CAD. Orbit controls; the camera
   fits everything drawn when a new pair loads and on "Fit to view",
   keeping the viewing direction. Translucent parts are drawn after solid
   ones and do not write depth, so a ghost never hides a part. Clicking

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Diff, Instance, Kind } from "./api";
 import { GHOST_OPACITY, KIND_COLORS, REMOVED_OPACITY } from "./colors";
-import { sceneItems } from "./scene";
+import { sceneItems, shownLabels } from "./scene";
 
 const I = [
   [1, 0, 0, 0],
@@ -54,5 +54,26 @@ describe("sceneItems", () => {
     const renamedOnly = { ...DIFF, after: [...DIFF.after, instance(4, "base_block", "renamed")] };
     const keys = sceneItems(renamedOnly, false).map((i) => i.key);
     expect(keys).toEqual(["before:1", "before:2", "after:1", "after:2"]);
+  });
+});
+
+describe("shownLabels", () => {
+  const items = sceneItems(DIFF, true);
+
+  it("shows no label until something is hovered", () => {
+    expect(shownLabels(items, new Set(), null)).toEqual(new Set());
+  });
+
+  it("shows a renamed part's label while it is under the pointer", () => {
+    expect(shownLabels(items, new Set(), "after:2")).toEqual(new Set(["after:2"]));
+  });
+
+  it("shows it while its changelog line is hovered", () => {
+    // The renamed line names the part on both sides; only B's has a label.
+    expect(shownLabels(items, new Set(["before:2", "after:2"]), null)).toEqual(new Set(["after:2"]));
+  });
+
+  it("never shows a label for a part that has none", () => {
+    expect(shownLabels(items, new Set(["after:1", "after:3"]), "after:3")).toEqual(new Set());
   });
 });
