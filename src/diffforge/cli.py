@@ -4,7 +4,8 @@ These work on the repository in the current directory. Wherever a commit
 is named, a branch name or a unique commit id prefix is accepted.
 merge exits with 1 when conflicts are left, after printing them;
 --take ours|theirs and --take-part <name>=ours|theirs resolve them.
-serve [--port 8000] starts the read-only viewer API on this machine only.
+serve [--port 8000] starts the read-only viewer API on this machine only, and
+the viewer itself at / once it is built (web/dist).
 
 diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
@@ -62,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         help="resolve the conflicts on one part by taking ours or theirs (repeatable; overrides --take)",
     )
 
-    serve = commands.add_parser("serve", help="start the read-only viewer API on this repository")
+    serve = commands.add_parser("serve", help="start the viewer and its read-only API on this repository")
     serve.add_argument("--port", type=int, default=8000, help="port on 127.0.0.1 (default: %(default)s)")
 
     measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")

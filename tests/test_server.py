@@ -284,3 +284,24 @@ def test_diff_carries_the_text_changelog_with_the_instances_each_line_touches(cl
     assert touched["washer: removed"] == ({"washer"}, set())
     assert touched["nut: added"] == (set(), {"nut"})
     assert touched["bolt_m5: moved 5.0 mm +X"] == ({"bolt"}, {"bolt_m5"})
+
+
+def test_serve_returns_the_built_viewer_at_the_root(demo, tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>DiffForge</title>")
+    (dist / "assets" / "app.js").write_text("console.log(1)")
+    client = TestClient(create_app(demo["path"], web_dist=dist))
+    page = client.get("/")
+    assert (page.status_code, page.text) == (200, "<!doctype html><title>DiffForge</title>")
+    assert page.headers["content-type"].startswith("text/html")
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    # The API is still served next to it.
+    assert client.get("/api/branches").json()["current"] == "main"
+    assert client.get("/api/nope").status_code == 404
+
+
+def test_without_a_built_viewer_only_the_api_is_served(demo, tmp_path):
+    client = TestClient(create_app(demo["path"], web_dist=tmp_path / "missing"))
+    assert client.get("/").status_code == 404
+    assert client.get("/api/branches").status_code == 200

@@ -800,6 +800,12 @@ writing.
   instance id, since an id is stable within one commit only. Hovering a
   line highlights every part its `before` and `after` name; clicking a
   part in 3D marks every line naming it and scrolls to the first.
+- **Serving.** `diffforge serve` also serves the built viewer
+  (`web/dist`, found next to the source checkout) at `/`, with the API
+  still at `/api`; the API routes are registered first, so no file can
+  shadow them. Without a build only the API is served. In development
+  `npm run dev` serves the viewer with hot reload and forwards `/api` to
+  `diffforge serve` on 127.0.0.1:8000.
 
 ## Manifest schema (what a commit stores)
 

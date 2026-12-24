@@ -3,7 +3,8 @@
     diffforge serve [--port 8000]
 
 Every route is a GET. The server reads commits, trees, parts and refs and
-never writes them; the only file it writes is its own mesh cache.
+never writes them; the only file it writes is its own mesh cache. When
+the viewer has been built (web/dist), it is served at /, next to the API.
 Wherever a commit is named, a branch name or a unique commit id prefix is
 accepted, as in the CLI.
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.staticfiles import StaticFiles
 
 from diffforge.diff import diff
 from diffforge.match import leaves, world_transforms
@@ -29,10 +31,16 @@ HEX = re.compile(r"[0-9a-fA-F]+")
 # A PartRecord's fingerprint_id: a sha256. Checked before the id is used
 # in a file name, so no request can reach outside the object store.
 PART_REF = re.compile(r"[0-9a-f]{64}")
+# The built viewer (cd web && npm run build), from the source checkout.
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 
-def create_app(path: str | Path) -> FastAPI:
-    """The API for the repository at `path` (the directory holding .diffforge)."""
+def create_app(path: str | Path, web_dist: Path | None = WEB_DIST) -> FastAPI:
+    """The API for the repository at `path` (the directory holding .diffforge).
+
+    If `web_dist` holds a built viewer it is served at /; the API routes
+    are registered first, so /api is never shadowed by a file.
+    """
     repo = Repo(path)
     app = FastAPI(title="DiffForge", description="Read-only API over a DiffForge repository.")
 
@@ -87,6 +95,8 @@ def create_app(path: str | Path) -> FastAPI:
             raise HTTPException(404, f"no part {part_ref}") from error
         return Response(cached_mesh(repo, part_ref), media_type="application/json")
 
+    if web_dist is not None and (web_dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=web_dist, html=True), name="viewer")
     return app
 
 
