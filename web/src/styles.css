@@ -55,3 +55,85 @@ body,
   margin: 12px;
   color: #b3261e;
 }
+
+.hint {
+  margin: 8px 12px;
+  color: #6b778c;
+  font-size: 12px;
+}
+
+.graph-rows {
+  position: relative;
+}
+
+.graph-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.graph-lines .node {
+  fill: #fff;
+  stroke: #42526e;
+  stroke-width: 2;
+}
+
+.graph-lines .node.pending {
+  fill: #42526e;
+}
+
+.graph-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.graph-row:hover {
+  background: #f4f5f7;
+}
+
+.graph-row.selected {
+  background: #e9f2ff;
+}
+
+.graph-row.pending {
+  outline: 1px dashed #42526e;
+  outline-offset: -1px;
+}
+
+.graph-row .role {
+  font-weight: 700;
+  color: #0c66e4;
+}
+
+.graph-row .branch {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #dfe1e6;
+  font-size: 11px;
+}
+
+.graph-row .message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.graph-row .sha {
+  margin-left: auto;
+  color: #97a0af;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+}

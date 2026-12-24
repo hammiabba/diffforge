@@ -766,6 +766,17 @@ writing.
   `changes` include moved, so a part both moved and reshaped (yellow in
   B) still shows where it was. The "show unchanged" toggle hides B leaves
   whose kind is unchanged or renamed.
+- **History graph (`graph.ts`).** `/api/log` drawn top down, one row per
+  commit in log order, with branch names on their tips. Lanes are
+  columns waiting for a commit: a commit takes the leftmost lane waiting
+  for it (or the leftmost free lane) and hands it to its first parent, so
+  a first-parent line stays in one column; a merge's other parents reuse
+  a lane already waiting for them or open the leftmost free one. An edge
+  runs out of the child into its lane, down it, and into the parent; no
+  commit is placed in a lane while an edge waits in it. Clicking two
+  commits sets A and B, the one further down the log (older) as A. On
+  load, B is the current branch's tip and A its first parent (B itself
+  for a root commit).
 
 ## Manifest schema (what a commit stores)
 
