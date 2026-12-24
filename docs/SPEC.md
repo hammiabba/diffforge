@@ -506,8 +506,11 @@ interference check, the APS Viewer, FastAPI.
   subassembly. A move of an enclosing subassembly is not a change to the
   parts inside, so a part removed on one side whose subassembly moved on
   the other is simply removed. A subassembly left with no children is
-  dropped. Subassembly names are not compared by the diff, so a renamed
-  subassembly keeps its base name (limitation).
+  dropped. A subassembly rename merges like a part rename: one side's
+  rename applies, the same name on both applies once, two different names
+  conflict (kind `renamed`), and a rename on one side with all the
+  subassembly's parts removed on the other is a delete/modify conflict.
+  No change on either side is dropped without a conflict.
 - **Additions (D6).** Each side's added leaves are put in base terms (the
   side's moves of the subassembly they hang on taken out). Then:
   - Identical parts (descriptors pass `mismatches()` apart from face and

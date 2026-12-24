@@ -164,6 +164,10 @@ class _Side:
                 self.blocked.update(r.detail["parts_before"])
                 self.blocked_after.update(r.detail["parts_after"])
 
+    def records(self, n: int) -> list[ChangeRecord]:
+        """This side's attribute records for base node n."""
+        return list(self.changes.get(n, {}).values())
+
     def moved(self, n: int) -> ChangeRecord | None:
         return self.changes.get(n, {}).get("moved")
 
@@ -319,34 +323,42 @@ class _Merge:
 
     def _leaf_records(self, side: _Side, x: int) -> list[ChangeRecord]:
         """What a side did to base part x: its removed record, or its attribute records."""
-        return [side.removed[x]] if x in side.removed else list(side.changes.get(x, {}).values())
+        return [side.removed[x]] if x in side.removed else side.records(x)
 
     # --- subassemblies ------------------------------------------------------
 
     def _subassembly(self, s: int) -> None:
-        """A subassembly move applies at the subassembly node; its children follow it.
+        """Moves and renames of a subassembly apply at the subassembly node; its children follow a move.
 
-        Names, materials and geometry are leaf attributes in the diff, so a
-        subassembly can only have moved.
+        Geometry and materials are leaf attributes in the diff, so a
+        subassembly can only have moved or been renamed.
         """
-        o, t = self.ours.moved(s), self.theirs.moved(s)
         parts = sorted(self.base.leaves_under[s])
         removed_by = [side for side in self.sides if parts and all(x in side.removed for x in parts)]
-        if removed_by and (o or t):
-            # One branch removed the whole subassembly, the other moved it.
+        changed_by = [side for side in self.sides if side not in removed_by and side.records(s)]
+        if removed_by and changed_by:
+            # One branch removed the whole subassembly, the other moved or renamed it.
             records = {
-                side: [side.removed[x] for x in parts] if side in removed_by else [side.moved(s)] for side in self.sides
+                side: [side.removed[x] for x in parts] if side in removed_by else side.records(s)
+                for side in self.sides
             }
             self._conflict("removed", s, records[self.ours], records[self.theirs])
             return
-        if o and t:
-            if not self._same_motion(self.ours.local_motion(s), self.theirs.local_motion(s), parts):
-                self._conflict("moved", s, [o], [t])
-                return
-        mover = self.ours if o else self.theirs if t else None
-        if mover is not None:
-            world = mover.local_motion(s) @ self.base.world[s]
-            self.drafts[s].transform = self._local(s, world)
+
+        o, t = self.ours.moved(s), self.theirs.moved(s)
+        if o and t and not self._same_motion(self.ours.local_motion(s), self.theirs.local_motion(s), parts):
+            self._conflict("moved", s, [o], [t])
+        else:
+            mover = self.ours if o else self.theirs if t else None
+            if mover is not None:
+                world = mover.local_motion(s) @ self.base.world[s]
+                self.drafts[s].transform = self._local(s, world)
+
+        o, t = self.ours.changes.get(s, {}).get("renamed"), self.theirs.changes.get(s, {}).get("renamed")
+        if o and t and o.detail["after"] != t.detail["after"]:
+            self._conflict("renamed", s, [o], [t])
+        elif o or t:
+            self.drafts[s].name = (o or t).detail["after"]
 
     # --- comparing values ---------------------------------------------------
 

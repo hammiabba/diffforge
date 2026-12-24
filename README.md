@@ -175,6 +175,9 @@ and per attribute (moved, geometry, name, material):
 - A part the matcher could not identify (ambiguous) or whose grouping
   changed on either branch (restructured) is a conflict.
 
+Subassemblies merge the same way: a move or rename on one branch is
+applied, and two different moves or names conflict.
+
 Moves are applied relative to the parent subassembly, so a part moved
 inside a subassembly on one branch follows the other branch's move of the
 whole subassembly. A clean merge is committed with two parents, the
@@ -214,8 +217,6 @@ $ diffforge merge other
 - Merge conflicts on any restructure. A branch that flattens or regroups
   subassemblies can't be merged yet, even if the other branch did not
   touch those parts.
-- A renamed subassembly keeps its base name in a merge. The diff reports
-  names of parts only, so a subassembly rename is not seen.
 - A criss-cross history (two branches that merged each other) has more
   than one merge base. Merge refuses it rather than pick one.
 - A clean merge can still be physically wrong: one branch moves a

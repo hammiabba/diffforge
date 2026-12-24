@@ -6,7 +6,7 @@ import pytest
 from fixtures.make_match_cases import FILES as CASES
 from fixtures.make_merge_cases import ADDED_BOLT, ADDED_BOLT_AT, ADDED_BOLT_ELSEWHERE, BRACKET_MOVE, FILES, VARIANTS
 from fixtures.make_subassembly_cases import FILES as SUB
-from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, WRAPPER
+from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, MOUNT_RENAMED, WRAPPER
 
 from diffforge.diff import diff
 from diffforge.match import leaves
@@ -213,6 +213,35 @@ def test_a_subassembly_whose_parts_are_all_removed_is_dropped(repo):
     assert diff(repo, merged, _expected(repo, "mount_removed", SUB)) == []
 
 
+@pytest.mark.parametrize("ours, theirs", [("mount_renamed", "bracket_moved"), ("bracket_moved", "mount_renamed")])
+def test_a_subassembly_renamed_on_one_branch_keeps_its_new_name(repo, ours, theirs):
+    _, _, _, merged = _merge_commit(repo, ours, theirs, SUB)
+    names = _base_names(repo, merged).values()
+    assert MOUNT_RENAMED in names and MOUNT not in names
+    assert diff(repo, merged, _expected(repo, "mount_renamed_bracket_moved", SUB)) == []
+
+
+def test_the_same_subassembly_rename_on_both_branches_is_applied_once(repo):
+    _, _, _, merged = _merge_commit(repo, "mount_renamed", "mount_renamed_bracket_moved", SUB)
+    assert diff(repo, merged, _expected(repo, "mount_renamed_bracket_moved", SUB)) == []
+
+
+def test_different_renames_of_one_subassembly_are_one_conflict(repo):
+    base, ours_id, theirs_id = _fork(repo, "mount_renamed", "mount_renamed_other", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "renamed"
+    assert _base_names(repo, base)[conflict.base_ref] == MOUNT
+    assert [r.kind for r in conflict.ours] == [r.kind for r in conflict.theirs] == ["renamed"]
+
+
+def test_subassembly_removed_on_one_branch_and_renamed_on_the_other_is_one_conflict(repo):
+    base, ours_id, theirs_id = _fork(repo, "mount_removed", "mount_renamed", SUB)
+    (conflict,) = three_way(repo, base, ours_id, theirs_id).conflicts
+    assert conflict.kind == "removed"
+    assert _base_names(repo, base)[conflict.base_ref] == MOUNT
+    assert [r.kind for r in conflict.theirs] == ["renamed"]
+
+
 # --- additions ------------------------------------------------------------------
 
 
@@ -414,6 +443,16 @@ def test_report_shows_a_removed_subassembly_against_its_move(repo):
         "  motor_mount (subassembly): removed on one branch, changed on the other\n"
         "    ours:   removed, with all its parts (bracket, motor)\n"
         "    theirs: moved 12.0 mm +Y\n"
+    )
+
+
+def test_report_shows_two_renames_of_a_subassembly(repo):
+    assert _report(repo, "mount_renamed", "mount_renamed_other", SUB) == (
+        "1 conflict; no merge commit written.\n"
+        "\n"
+        "  motor_mount (subassembly): renamed differently on the two branches\n"
+        "    ours:   renamed to drive_mount\n"
+        "    theirs: renamed to motor_carrier\n"
     )
 
 
