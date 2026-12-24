@@ -45,6 +45,24 @@ from diffforge.store import Repo
 # The attributes a merge combines; one ChangeRecord kind each.
 ATTRIBUTES = ("moved", "geometry_changed", "renamed", "material_changed")
 
+# What each kind of conflict means, after the part's name.
+CONFLICT_WORDS = {
+    "moved": "moved differently on the two branches",
+    "geometry_changed": "reshaped differently on the two branches",
+    "renamed": "renamed differently on the two branches",
+    "material_changed": "material changed differently on the two branches",
+    "removed": "removed on one branch, changed on the other",
+    "added": "added on both branches, differently",
+    "ambiguous": "cannot tell which part is which",
+    "restructured": "regrouped on one branch; merging a regrouping is not supported yet",
+}
+
+# Conflicts that taking one side settles. An ambiguous match, a regrouping
+# or an inconsistent matching is not a choice between two versions of a
+# part: which part is which is unknown, so there is no side to take.
+RESOLVABLE = (*ATTRIBUTES, "removed", "added")
+SIDES = ("ours", "theirs")
+
 
 @dataclass(frozen=True)
 class Conflict:
@@ -68,12 +86,36 @@ class Conflict:
 
 
 @dataclass(frozen=True)
+class Take:
+    """Which side wins a conflict: per part name, else the default (None: leave it unresolved)."""
+
+    default: str | None = None  # "ours" or "theirs"
+    parts: dict[str, str] = field(default_factory=dict)  # part name -> "ours" or "theirs"
+
+    def __post_init__(self):
+        for side in [self.default, *self.parts.values()]:
+            if side is not None and side not in SIDES:
+                raise ValueError(f"cannot take {side!r}: choose ours or theirs")
+
+    def side_for(self, name: str) -> str | None:
+        return self.parts.get(name, self.default)
+
+
+@dataclass(frozen=True)
+class Resolution:
+    conflict: Conflict
+    part: str  # the name the conflict was resolved by: the base name, ours' for an addition
+    side: str  # "ours" or "theirs"
+
+
+@dataclass(frozen=True)
 class MergeOutcome:
     """The merged tree, or the conflicts that prevent it (then nodes and roots are empty)."""
 
     nodes: tuple[AssemblyNode, ...]  # indexed by instance_id, depth-first
     roots: tuple[int, ...]
-    conflicts: tuple[Conflict, ...]
+    conflicts: tuple[Conflict, ...]  # left unresolved
+    resolved: tuple[Resolution, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,10 +124,11 @@ class MergeResult:
     status: str
     commit: str | None  # the current branch's tip afterwards; None with conflicts
     base: str  # the merge base
-    conflicts: tuple[Conflict, ...] = ()
+    conflicts: tuple[Conflict, ...] = ()  # left unresolved
+    resolved: tuple[Resolution, ...] = ()
 
 
-def merge(repo: Repo, theirs: str) -> MergeResult:
+def merge(repo: Repo, theirs: str, take: Take | None = None) -> MergeResult:
     """Merge `theirs` (a branch name or commit id prefix) into the current branch.
 
     - theirs is already in the current branch's history: nothing to do;
@@ -94,6 +137,9 @@ def merge(repo: Repo, theirs: str) -> MergeResult:
       committed with parents [current tip, theirs] and the message
       "Merge <theirs> into <current branch>"; with conflicts nothing is
       written and the conflicts are returned.
+
+    `take` resolves conflicts by taking one side. A merge whose conflicts
+    are all resolved is committed, and its message lists each resolution.
 
     Refuses histories with no common ancestor, and criss-cross histories
     with several nearest ones, since the result would depend on which
@@ -114,17 +160,27 @@ def merge(repo: Repo, theirs: str) -> MergeResult:
     if base == ours_id:
         return MergeResult("fast_forward", repo.fast_forward(theirs_id), base)
 
-    outcome = three_way(repo, base, ours_id, theirs_id)
+    outcome = three_way(repo, base, ours_id, theirs_id, take)
     if outcome.conflicts:
-        return MergeResult("conflicts", None, base, outcome.conflicts)
+        return MergeResult("conflicts", None, base, outcome.conflicts, outcome.resolved)
     tree = repo.write_tree(outcome.nodes, outcome.roots)
-    commit = repo.commit_merge(tree, theirs_id, f"Merge {theirs} into {repo.current_branch()}")
-    return MergeResult("merged", commit.id, base)
+    message = merge_message(theirs, repo.current_branch(), outcome.resolved)
+    commit = repo.commit_merge(tree, theirs_id, message)
+    return MergeResult("merged", commit.id, base, (), outcome.resolved)
 
 
-def three_way(repo: Repo, base: str, ours: str, theirs: str) -> MergeOutcome:
-    """Merge the changes base -> ours and base -> theirs (commit ids)."""
-    return _Merge(_Side(compare(repo, base, ours)), _Side(compare(repo, base, theirs))).outcome()
+def merge_message(theirs: str, branch: str, resolved: tuple[Resolution, ...]) -> str:
+    """ "Merge <theirs> into <branch>", then one line per resolved conflict, sorted."""
+    message = f"Merge {theirs} into {branch}"
+    if resolved:
+        lines = sorted(f"  {r.part}: {CONFLICT_WORDS[r.conflict.kind]}; took {r.side}" for r in resolved)
+        message += "\n\nResolved conflicts:\n" + "\n".join(lines)
+    return message
+
+
+def three_way(repo: Repo, base: str, ours: str, theirs: str, take: Take | None = None) -> MergeOutcome:
+    """Merge the changes base -> ours and base -> theirs (commit ids), resolving conflicts per `take`."""
+    return _Merge(_Side(compare(repo, base, ours)), _Side(compare(repo, base, theirs)), take or Take()).outcome()
 
 
 class _Side:
@@ -322,11 +378,17 @@ class _Draft:
 
 
 class _Merge:
-    def __init__(self, ours: _Side, theirs: _Side):
+    def __init__(self, ours: _Side, theirs: _Side, take: Take):
         self.ours, self.theirs = ours, theirs
         self.sides = (ours, theirs)
         self.base = ours.base
+        self.take = take
         self.conflicts: list[Conflict] = []
+        self.resolved: list[Resolution] = []
+        # The parts each name resolved conflicts for, to refuse a name that is not unique.
+        self.resolved_parts: dict[str, set] = defaultdict(set)
+        # Base leaves kept by a resolution although one side removed them.
+        self.kept: set[int] = set()
         self.drafts = {
             n.instance_id: _Draft(
                 n.part_ref, n.name, np.array(n.transform), n.material, n.has_density, n.frame, list(n.children)
@@ -358,23 +420,29 @@ class _Merge:
             else:
                 self._subassembly(node.instance_id)
         self._additions()
+        self._check_take()
         if self.conflicts:
-            return MergeOutcome((), (), tuple(self.conflicts))
+            return MergeOutcome((), (), tuple(self.conflicts), tuple(self.resolved))
         self._prune()
         nodes, roots = self._freeze()
-        return MergeOutcome(nodes, roots, ())
+        return MergeOutcome(nodes, roots, (), tuple(self.resolved))
 
     # --- leaves -----------------------------------------------------------
 
     def _leaf(self, x: int) -> None:
         removed = [side for side in self.sides if x in side.removed]
-        if removed:
+        if removed and x not in self.kept:
             if any(side not in removed and side.changes.get(x) for side in self.sides):
                 # One branch deleted the part, the other edited it.
-                self._conflict("removed", x, *(self._leaf_records(side, x) for side in self.sides))
+                winner = self._conflict("removed", x, *(self._leaf_records(side, x) for side in self.sides))
+                if winner is None or winner in removed:
+                    self.dropped.add(x)
+                    return
+                # The editing side wins; the removing side has no records
+                # for x, so only the edits apply below.
             else:
                 self.dropped.add(x)
-            return
+                return
 
         chosen: dict[str, _Side] = {}
         for kind in ATTRIBUTES:
@@ -383,7 +451,9 @@ class _Merge:
                 if self._same(kind, x, o, t):
                     chosen[kind] = self.ours
                 else:
-                    self._conflict(kind, x, [o], [t])
+                    winner = self._conflict(kind, x, [o], [t])
+                    if winner is not None:
+                        chosen[kind] = winner
             elif o or t:
                 chosen[kind] = self.ours if o else self.theirs
         self._apply_leaf(x, chosen)
@@ -409,23 +479,26 @@ class _Merge:
                 side: [side.removed[x] for x in parts] if side in removed_by else side.records(s)
                 for side in self.sides
             }
-            self._conflict("removed", s, records[self.ours], records[self.theirs])
-            return
+            winner = self._conflict("removed", s, records[self.ours], records[self.theirs])
+            if winner is None or winner in removed_by:
+                return  # the parts are removed one by one as leaves
+            # The changing side wins: keep the parts the other side removed.
+            self.kept.update(parts)
 
         o, t = self.ours.moved(s), self.theirs.moved(s)
+        mover = self.ours if o else self.theirs if t else None
         if o and t and not self._same_motion(self.ours.local_motion(s), self.theirs.local_motion(s), parts):
-            self._conflict("moved", s, [o], [t])
-        else:
-            mover = self.ours if o else self.theirs if t else None
-            if mover is not None:
-                world = mover.local_motion(s) @ self.base.world[s]
-                self.drafts[s].transform = self._local(s, world)
+            mover = self._conflict("moved", s, [o], [t])
+        if mover is not None:
+            world = mover.local_motion(s) @ self.base.world[s]
+            self.drafts[s].transform = self._local(s, world)
 
         o, t = self.ours.changes.get(s, {}).get("renamed"), self.theirs.changes.get(s, {}).get("renamed")
+        renamer = self.ours if o else self.theirs if t else None
         if o and t and o.detail["after"] != t.detail["after"]:
-            self._conflict("renamed", s, [o], [t])
-        elif o or t:
-            self.drafts[s].name = (o or t).detail["after"]
+            renamer = self._conflict("renamed", s, [o], [t])
+        if renamer is not None:
+            self.drafts[s].name = renamer.changes[s]["renamed"].detail["after"]
 
     # --- comparing values ---------------------------------------------------
 
@@ -515,10 +588,15 @@ class _Merge:
 
     def _added_pair(self, o: int, t: int, differences: list[ChangeRecord], ambiguous: bool) -> None:
         """Ours' addition o and theirs' t taken as one part: added once if they agree, else a conflict."""
-        if differences or ambiguous:
-            self.conflicts.append(Conflict("added", None, (self.ours.added[o],), (self.theirs.added[t],), tuple(differences)))
-        else:
+        if not differences and not ambiguous:
             self._place(self.ours, "ours", o)
+            return
+        conflict = Conflict("added", None, (self.ours.added[o],), (self.theirs.added[t],), tuple(differences))
+        winner = self._decide(conflict)
+        if winner is self.ours:
+            self._place(self.ours, "ours", o)
+        elif winner is self.theirs:
+            self._place(self.theirs, "theirs", t)
 
     def _place(self, side: _Side, label: str, y: int) -> None:
         """Add side's new leaf y, and any new subassemblies around it, to the merged tree.
@@ -553,8 +631,37 @@ class _Merge:
 
     # --- conflicts and output ---------------------------------------------
 
-    def _conflict(self, kind: str, n: int, ours: list[ChangeRecord], theirs: list[ChangeRecord]) -> None:
-        self.conflicts.append(Conflict(kind, n, tuple(ours), tuple(theirs)))
+    def _conflict(self, kind: str, n: int, ours: list[ChangeRecord], theirs: list[ChangeRecord]) -> _Side | None:
+        return self._decide(Conflict(kind, n, tuple(ours), tuple(theirs)))
+
+    def _decide(self, conflict: Conflict) -> _Side | None:
+        """The side `take` picks for a conflict, recorded as a resolution; None leaves it a conflict."""
+        name = self._part_name(conflict)
+        side = self.take.side_for(name) if conflict.kind in RESOLVABLE else None
+        if side is None:
+            self.conflicts.append(conflict)
+            return None
+        self.resolved.append(Resolution(conflict, name, side))
+        # A base part by its base instance, an addition by ours' instance.
+        self.resolved_parts[name].add(conflict.base_ref if conflict.kind != "added" else ("added", conflict.ours[0].after_ref))
+        return self.ours if side == "ours" else self.theirs
+
+    def _part_name(self, conflict: Conflict) -> str:
+        """The name a conflict is resolved by: the base name, or ours' name for an addition."""
+        if conflict.kind == "added":
+            return conflict.ours[0].detail["name"]
+        if conflict.base_ref is None:
+            return ""
+        return self.base.tree.nodes[conflict.base_ref].name
+
+    def _check_take(self) -> None:
+        """Refuse part names that resolved nothing, or more than one part."""
+        unused = sorted(set(self.take.parts) - {r.part for r in self.resolved})
+        if unused:
+            raise ValueError(f"no conflict to resolve on {', '.join(unused)}")
+        for name in sorted(self.take.parts):
+            if len(self.resolved_parts[name]) > 1:
+                raise ValueError(f"several conflicting parts are named {name}; resolve them with --take")
 
     def _prune(self) -> None:
         """Drop subassemblies left with no children, as both branches' trees would not have them."""

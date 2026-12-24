@@ -13,7 +13,7 @@ from collections import Counter
 
 from diffforge.diff import ROTATION_TOL_DEG
 from diffforge.match import Leaf, meaningful_name
-from diffforge.merge import Conflict
+from diffforge.merge import CONFLICT_WORDS, Conflict
 from diffforge.model import ChangeRecord
 
 # Section order and headings.
@@ -74,19 +74,6 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
     return "\n".join(lines) + "\n"
 
 
-# What each kind of merge conflict means, after the part's name.
-CONFLICT_HEADINGS = {
-    "moved": "moved differently on the two branches",
-    "geometry_changed": "reshaped differently on the two branches",
-    "renamed": "renamed differently on the two branches",
-    "material_changed": "material changed differently on the two branches",
-    "removed": "removed on one branch, changed on the other",
-    "added": "added on both branches, differently",
-    "ambiguous": "cannot tell which part is which",
-    "restructured": "regrouped on one branch; merging a regrouping is not supported yet",
-}
-
-
 def render_conflicts(
     conflicts: list[Conflict], base: list[Leaf], ours: list[Leaf], theirs: list[Leaf], base_names: dict[int, str]
 ) -> str:
@@ -103,7 +90,7 @@ def render_conflicts(
             # Not a disagreement between the branches: the message says what is wrong.
             blocks.append([f"matching is inconsistent: {c.message}"])
             continue
-        lines = [f"{_conflict_label(c, labels, base_names)}: {CONFLICT_HEADINGS[c.kind]}"]
+        lines = [f"{_conflict_label(c, labels, base_names)}: {CONFLICT_WORDS[c.kind]}"]
         for side, records in (("ours", c.ours), ("theirs", c.theirs)):
             if records:
                 text = _conflict_side(c.kind, side, records, labels, leaves, base_names)

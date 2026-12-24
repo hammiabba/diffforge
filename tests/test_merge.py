@@ -12,7 +12,7 @@ from fixtures.make_subassembly_cases import MOUNT, MOUNT_PARTS, MOUNT_RENAMED, W
 import diffforge.merge
 from diffforge.diff import compare, diff
 from diffforge.match import leaves
-from diffforge.merge import merge, three_way
+from diffforge.merge import Take, merge, three_way
 from diffforge.model import ChangeRecord
 from diffforge.report import render_conflicts
 from diffforge.store import Repo
@@ -459,6 +459,78 @@ def test_unrelated_histories_are_refused(repo):
 def test_a_branch_with_no_commits_cannot_merge(repo):
     with pytest.raises(ValueError, match="no commits"):
         merge(repo, "main")
+
+
+# --- resolving conflicts ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "take, winner",
+    [(Take("ours"), "ours"), (Take("theirs"), "theirs"), (Take(parts={"bracket": "theirs"}), "theirs")],
+)
+def test_taking_a_side_resolves_different_moves(repo, take, winner):
+    _, ours_id, theirs_id = _fork(repo, "bracket_moved", "bracket_moved_other")
+    result = merge(repo, "theirs", take)
+    assert (result.status, result.conflicts) == ("merged", ())
+    assert diff(repo, result.commit, ours_id if winner == "ours" else theirs_id) == []
+    assert repo.read_commit(result.commit).message == (
+        "Merge theirs into main\n"
+        "\n"
+        "Resolved conflicts:\n"
+        f"  bracket: moved differently on the two branches; took {winner}"
+    )
+    assert repo.read_commit(result.commit).parents == (ours_id, theirs_id)
+
+
+@pytest.mark.parametrize("winner", ["ours", "theirs"])
+def test_taking_a_side_resolves_a_removal_against_a_move(repo, winner):
+    # Ours removed the washer, theirs moved it.
+    _, ours_id, theirs_id = _fork(repo, "washer_removed", "washer_moved")
+    result = merge(repo, "theirs", Take(winner))
+    assert result.status == "merged"
+    assert diff(repo, result.commit, ours_id if winner == "ours" else theirs_id) == []
+
+
+@pytest.mark.parametrize("winner", ["ours", "theirs"])
+def test_taking_a_side_resolves_two_different_additions(repo, winner):
+    _, ours_id, theirs_id = _fork(repo, "bolt_added", "bolt_added_other_name")
+    result = merge(repo, "theirs", Take(parts={"bolt_3": winner}))
+    assert result.status == "merged"
+    assert diff(repo, result.commit, ours_id if winner == "ours" else theirs_id) == []
+
+
+@pytest.mark.parametrize("winner", ["ours", "theirs"])
+def test_taking_a_side_resolves_a_removed_subassembly_against_its_move(repo, winner):
+    # Ours removed the mount with its parts, theirs moved it.
+    _, ours_id, theirs_id = _fork(repo, "mount_removed", "mount_moved", SUB)
+    result = merge(repo, "theirs", Take(parts={MOUNT: winner}))
+    assert result.status == "merged"
+    assert diff(repo, result.commit, ours_id if winner == "ours" else theirs_id) == []
+
+
+def test_conflicts_no_side_can_settle_stay_unresolved(repo):
+    # An ambiguous match is not a choice between two versions of a part.
+    _, ours_id, _ = _fork(repo, "shims_swapped", "bolts_reordered", CASES)
+    objects = _objects(repo)
+    result = merge(repo, "theirs", Take("ours"))
+    assert (result.status, result.commit, result.resolved) == ("conflicts", None, ())
+    assert [c.kind for c in result.conflicts] == ["ambiguous"]
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects
+
+
+def test_taking_a_side_for_a_part_with_no_conflict_is_refused(repo):
+    _, ours_id, _ = _fork(repo, "bracket_moved", "bracket_moved_other")
+    objects = _objects(repo)
+    with pytest.raises(ValueError, match="no conflict to resolve on pin"):
+        merge(repo, "theirs", Take(parts={"bracket": "ours", "pin": "theirs"}))
+    assert repo.head() == ours_id
+    assert _objects(repo) == objects
+
+
+def test_a_side_must_be_ours_or_theirs():
+    with pytest.raises(ValueError, match="choose ours or theirs"):
+        Take(parts={"bracket": "mine"})
 
 
 # --- conflict report --------------------------------------------------------------

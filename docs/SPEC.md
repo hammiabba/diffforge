@@ -579,6 +579,25 @@ Viewer, FastAPI.
   contradiction ("theirs: pin is matched to base pin and added"), and
   the merge stops there: nothing else is combined and nothing written.
   The conflict report prints it as "matching is inconsistent: <message>".
+- **Resolving conflicts.** `merge(repo, theirs, take)` takes a `Take`: a
+  default side (`ours` or `theirs`, or none) and a side per part name.
+  A conflict is resolved by the side for its part's name (the base name;
+  ours' name for an addition), else by the default:
+  - an attribute conflict (moved, geometry_changed, renamed,
+    material_changed, on a part or a subassembly) applies the winner's
+    record;
+  - delete/modify: the removing side wins by removing; the changing side
+    wins by keeping the part with its changes (for a subassembly, all its
+    parts are kept and its move or rename applies);
+  - an addition conflict adds the winner's part only.
+  Ambiguous, restructured and inconsistent conflicts are not a choice
+  between two versions of a part, so taking a side does not settle them
+  and they stay conflicts. With any conflict left, nothing is written. A
+  part name that resolves no conflict, or that names several conflicting
+  parts, is refused before anything is written. A resolved merge commit's
+  message is "Merge <theirs> into <branch>", a blank line, "Resolved
+  conflicts:", and one sorted line per resolution: "  bracket: moved
+  differently on the two branches; took theirs".
 
 ## Manifest schema (what a commit stores)
 
