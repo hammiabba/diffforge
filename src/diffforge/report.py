@@ -10,6 +10,7 @@ moved subassembly says so ("relative to motor_mount").
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 
 from diffforge.diff import ROTATION_TOL_DEG
 from diffforge.match import Leaf, meaningful_name
@@ -34,20 +35,40 @@ AXES = "XYZ"
 AXIS_TOL = 1e-6
 
 
-def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> str:
+@dataclass(frozen=True)
+class Line:
+    """One changelog line and the records it describes (several for one ambiguous tie)."""
+
+    text: str
+    records: tuple[ChangeRecord, ...]
+
+
+@dataclass(frozen=True)
+class Section:
+    kind: str
+    heading: str
+    lines: tuple[Line, ...]
+
+
+@dataclass(frozen=True)
+class Changelog:
+    summary: str
+    sections: tuple[Section, ...]
+
+
+def changelog(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> Changelog:
     """The changelog for `changes`, a diff between the commits whose leaves are `before` and `after`.
 
     The leaves supply names and volumes, which the records refer to only
-    by instance id.
+    by instance id. Each line keeps its records, so a viewer can point
+    from a line to the parts it is about.
     """
     names_before, names_after = _labels(before), _labels(after)
     leaves_before = {leaf.instance_id: leaf for leaf in before}
     raw_before = {leaf.instance_id: leaf.name for leaf in before}
     raw_after = {leaf.instance_id: leaf.name for leaf in after}
 
-    lines = [_summary(changes, before, after)]
-    if not changes:
-        lines += ["", "No changes."]
+    sections = []
     for kind, heading in SECTIONS:
         records = [r for r in changes if r.kind == kind]
         if not records:
@@ -66,11 +87,23 @@ def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -
                     raw, label = raw_before[r.before_ref], names_before[r.before_ref]
                 else:
                     raw, label = raw_after[r.after_ref], names_after[r.after_ref]
-                section.append((raw, f"{label}: {_describe(r, leaves_before, names_before)}"))
+                section.append((raw, f"{label}: {_describe(r, leaves_before, names_before)}", (r,)))
         # Record order follows instance ids, which come from node hashes and
         # can differ between platforms; sort so the text does not. The full
         # line breaks ties between parts with the same name.
-        lines += ["", heading, *(f"  {line}" for _, line in sorted(section))]
+        section.sort(key=lambda entry: entry[:2])
+        sections.append(Section(kind, heading, tuple(Line(text, recs) for _, text, recs in section)))
+    return Changelog(_summary(changes, before, after), tuple(sections))
+
+
+def render(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf]) -> str:
+    """The changelog as text: the summary, then one block per section."""
+    log = changelog(changes, before, after)
+    lines = [log.summary]
+    if not changes:
+        lines += ["", "No changes."]
+    for section in log.sections:
+        lines += ["", section.heading, *(f"  {line.text}" for line in section.lines)]
     return "\n".join(lines) + "\n"
 
 
@@ -126,7 +159,7 @@ def _conflict_side(kind: str, side: str, records, labels: dict, leaves: dict, ba
     """One side's records in a conflict, as one line of text."""
     if kind == "ambiguous":
         # The records of one conflict list the same candidates: one line.
-        ((_, line),) = _ambiguous(list(records), base_names, labels["base"], labels[side])
+        ((_, line, _),) = _ambiguous(list(records), base_names, labels["base"], labels[side])
         return line
     if kind == "restructured":
         return "; ".join(_regrouping(r) for r in records)
@@ -259,12 +292,15 @@ def _material(m: dict, show_density: bool) -> str:
 
 def _ambiguous(
     records: list[ChangeRecord], raw_before: dict[int, str], names_before: dict[int, str], names_after: dict[int, str]
-) -> list[tuple[str, str]]:
-    """(name, line) per tie, named by its first candidate before."""
+) -> list[tuple[str, str, tuple[ChangeRecord, ...]]]:
+    """(name, line, records) per tie, named by its first candidate before."""
     # Records that share a candidate set describe one tie; print it once.
-    groups = {(tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])): r for r in records}
+    groups: dict[tuple, list[ChangeRecord]] = {}
+    for r in records:
+        groups.setdefault((tuple(r.detail["candidates_before"]), tuple(r.detail["candidates_after"])), []).append(r)
     lines = []
-    for (cands_before, cands_after), r in groups.items():
+    for (cands_before, cands_after), tie in groups.items():
+        r = tie[-1]
         if "subassembly" in r.detail:
             # Subassemblies holding the same parts: the grouping is unclear,
             # the parts themselves are matched.
@@ -273,19 +309,22 @@ def _ambiguous(
             b = ", ".join(_parent(n) for n in sub["names_after"])
             parts = ", ".join(sorted(names_after[i] for i in sub["parts_after"]))
             line = f"subassemblies {a} -> {b} (holding {parts}): cannot tell which is which; not reported as restructured"
-            lines.append((sub["names_before"][0] or "", line))
+            lines.append((sub["names_before"][0] or "", line, tuple(tie)))
             continue
         a = ", ".join(names_before[i] for i in cands_before)
         b = ", ".join(names_after[i] for i in cands_after)
-        lines.append((raw_before[cands_before[0]], f"{a} -> {b}: cannot tell which is which; not reported as changed"))
+        line = f"{a} -> {b}: cannot tell which is which; not reported as changed"
+        lines.append((raw_before[cands_before[0]], line, tuple(tie)))
     return lines
 
 
-def _restructured(r: ChangeRecord, raw_after: dict[int, str], names_after: dict[int, str]) -> tuple[str, str]:
-    """(first part name, line) for one regrouping."""
+def _restructured(
+    r: ChangeRecord, raw_after: dict[int, str], names_after: dict[int, str]
+) -> tuple[str, str, tuple[ChangeRecord, ...]]:
+    """(first part name, line, records) for one regrouping."""
     parts = sorted(r.detail["parts_after"], key=lambda i: names_after[i])
     names = ", ".join(names_after[i] for i in parts)
-    return raw_after[parts[0]], f"{names}: {_regrouping(r)}"
+    return raw_after[parts[0]], f"{names}: {_regrouping(r)}", (r,)
 
 
 def _regrouping(r: ChangeRecord) -> str:

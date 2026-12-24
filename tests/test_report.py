@@ -13,7 +13,7 @@ from diffforge.diff import diff
 from diffforge.ingest import load_assembly
 from diffforge.match import Leaf, leaves
 from diffforge.model import ChangeRecord
-from diffforge.report import render
+from diffforge.report import changelog, render
 from diffforge.store import Repo
 
 POSE = tuple(map(tuple, np.eye(4)))
@@ -288,3 +288,29 @@ def test_demo_pair_changelog_matches_snapshot(tmp_path):
     b = repo.commit(DIFF["demo_b"], "demo b")
     text = render(diff(repo, a.id, b.id), leaves(repo, a.id), leaves(repo, b.id))
     assert text == SNAPSHOT.read_text()
+
+
+def test_each_record_belongs_to_exactly_one_changelog_line(leaf):
+    # The viewer highlights a line's parts from these records.
+    before = [leaf(0, "plate"), leaf(1, "washer"), leaf(2, "shim"), leaf(3, "shim")]
+    after = [leaf(0, "plate"), leaf(1, "nut"), leaf(2, "shim"), leaf(3, "shim")]
+    tie = {"candidates_before": [2, 3], "candidates_after": [2, 3]}
+    records = [
+        ChangeRecord("moved", 0, 0, _moved(5.0, (1.0, 0.0, 0.0), 0.0)),
+        ChangeRecord("removed", 1, None, {"name": "washer"}),
+        ChangeRecord("added", None, 1, {"name": "nut"}),
+        ChangeRecord("ambiguous", 2, 3, tie),
+        ChangeRecord("ambiguous", 3, 2, tie),
+    ]
+    log = changelog(records, before, after)
+    lines = {line.text: line.records for section in log.sections for line in section.lines}
+    assert lines == {
+        "washer: removed": (records[1],),
+        "nut: added": (records[2],),
+        "plate: moved 5.0 mm +X": (records[0],),
+        "shim #2, shim #3 -> shim #2, shim #3: cannot tell which is which; not reported as changed": (records[3], records[4]),
+    }
+    assert [s.heading for s in log.sections] == ["Removed", "Added", "Moved", "Ambiguous"]
+    assert render(records, before, after) == "\n".join(
+        [log.summary, *(t for s in log.sections for t in ("", s.heading, *(f"  {line.text}" for line in s.lines)))]
+    ) + "\n"
