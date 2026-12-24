@@ -638,6 +638,18 @@ Viewer, FastAPI.
   and bracket interfere: they share 269.4 mm³ in the merge but overlapped
   on neither branch", and exits 0.
 
+## Phase 2, part C1: viewer backend
+
+A read-only HTTP API over one repository, for the visual diff and history
+graph. Not in C1: the frontend (three.js or APS), writing anything
+through the API.
+
+- **History.** `Repo.history()` lists every commit reachable from any
+  branch, each before its parents (children first, for a graph drawn top
+  down). Among commits whose children are all listed, the newest comes
+  first by timestamp, then id. Parent links decide the order, never
+  timestamps alone, since clocks differ between machines.
+
 ## Manifest schema (what a commit stores)
 
 ```

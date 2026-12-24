@@ -291,6 +291,32 @@ class Repo:
             commit_id = commit.parents[0] if commit.parents else None
         return out
 
+    def history(self) -> list[Commit]:
+        """Every commit reachable from a branch, each listed before its parents.
+
+        Among commits whose children are all listed, the newest comes
+        first (timestamp, then id to break ties). Timestamps alone are not
+        enough: clocks differ between machines, and a commit can carry an
+        earlier time than its parent.
+        """
+        commits = {c: self.read_commit(c) for c in self._ancestors([self.resolve(b) for b in self.branches()])}
+        # Children of each commit not listed yet; a commit is ready when none are left.
+        waiting = {c: 0 for c in commits}
+        for commit in commits.values():
+            for parent in commit.parents:
+                waiting[parent] += 1
+        ready = [c for c, n in waiting.items() if n == 0]
+        out = []
+        while ready:
+            newest = max(ready, key=lambda c: (commits[c].timestamp, c))
+            ready.remove(newest)
+            out.append(commits[newest])
+            for parent in commits[newest].parents:
+                waiting[parent] -= 1
+                if waiting[parent] == 0:
+                    ready.append(parent)
+        return out
+
     def merge_base(self, a: str, b: str) -> str | None:
         """Nearest common ancestor of two commits (branch names or id prefixes).
 

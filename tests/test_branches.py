@@ -176,6 +176,30 @@ def test_log_per_branch(repo):
     assert messages(repo.log()) == ["v1", "base"]
 
 
+def test_history_lists_every_branch_children_first(repo):
+    c = _fork(repo)
+    merged = repo.commit_merge(c["v1"].tree, "variant", "merge")
+    history = [x.message for x in repo.history()]
+    assert sorted(history) == ["base", "m1", "m2", "merge", "v1"]
+    position = {message: i for i, message in enumerate(history)}
+    for commit in repo.history():
+        for parent in commit.parents:
+            assert position[commit.message] < position[repo.read_commit(parent).message]
+    assert history[0] == merged.message
+
+
+def test_history_orders_by_parents_not_by_clock(tmp_path):
+    # Every commit at the same instant: only the parent links can order them.
+    clock = lambda: datetime(2026, 12, 24, tzinfo=timezone.utc)  # noqa: E731
+    repo = Repo.init(tmp_path, author="Test <test@example.com>", clock=clock)
+    ids = [repo.commit(FILES["cylinder"], str(i)).id for i in range(4)]
+    assert [x.id for x in repo.history()] == ids[::-1]
+
+
+def test_history_of_a_new_repo_is_empty(repo):
+    assert repo.history() == []
+
+
 # --- merge base -------------------------------------------------------------
 
 
