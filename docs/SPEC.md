@@ -649,6 +649,16 @@ through the API.
   down). Among commits whose children are all listed, the newest comes
   first by timestamp, then id. Parent links decide the order, never
   timestamps alone, since clocks differ between machines.
+- **Server.** `diffforge.server.create_app(path)` builds a FastAPI app over
+  the repository at `path`. Every route is a GET under `/api`; there are
+  no POST, PUT, PATCH or DELETE routes, so the API cannot write commits or
+  refs. JSON throughout.
+- **Revisions.** Wherever a route takes a commit, a branch name or a
+  unique commit id prefix is accepted, as in the CLI (branch name wins).
+  A revision that names nothing gives 404; a hex prefix shared by several
+  commits gives 400. Errors are `{"detail": "<message>"}`.
+- **GET /api/branches.** `{"current": "main", "branches": [{"name",
+  "commit"}]}`, sorted by name, `commit` the full tip id.
 
 ## Manifest schema (what a commit stores)
 
