@@ -777,6 +777,9 @@ writing.
   commits sets A and B, the one further down the log (older) as A. On
   load, B is the current branch's tip and A its first parent (B itself
   for a root commit).
+- **Poses (`pose.ts`).** An instance's `pose` (rows, mm) becomes a
+  three.js matrix column by column and is applied to its part's mesh as
+  is; the mesh is in the canonical frame the pose places.
 
 ## Manifest schema (what a commit stores)
 
