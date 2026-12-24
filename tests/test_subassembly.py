@@ -12,6 +12,8 @@ from fixtures.make_subassembly_cases import (
     MOUNT,
     MOUNT_MOVE,
     MOUNT_PARTS,
+    MOUNT_RENAMED,
+    MOUNT_RENAMED_OTHER,
     MOUNT_TURN_DEG,
     ROOT,
     WRAPPER,
@@ -76,6 +78,18 @@ def test_flattened_fixture_has_the_same_leaves_at_the_same_world_placements():
     assert grouped.keys() == flattened.keys()
     for name in grouped:
         np.testing.assert_allclose(flattened[name], grouped[name], atol=1e-9)
+
+
+@pytest.mark.parametrize("variant, name", [("mount_renamed", MOUNT_RENAMED), ("mount_renamed_other", MOUNT_RENAMED_OTHER)])
+def test_renamed_fixtures_differ_from_the_base_only_in_the_mount_name(variant, name):
+    renamed = load_assembly(FILES[variant])
+    assert renamed.by_name(MOUNT) == []
+    (mount,) = renamed.by_name(name)
+    assert sorted(renamed.instances[c].name for c in mount.children) == MOUNT_PARTS
+    base, other = _world(FILES["base"]), _world(FILES[variant])
+    assert base.keys() == other.keys()
+    for part in base:
+        np.testing.assert_allclose(other[part], base[part], atol=1e-9)
 
 
 # --- subassembly matching -----------------------------------------------------

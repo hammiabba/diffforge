@@ -28,11 +28,16 @@ FILES = {
     # occurrences per process, in write order).
     "mount_moved_other": HERE / "sub_mount_moved_other.step",
     "mount_removed": HERE / "sub_mount_removed.step",
+    "mount_renamed": HERE / "sub_mount_renamed.step",
+    "mount_renamed_other": HERE / "sub_mount_renamed_other.step",
+    "mount_renamed_bracket_moved": HERE / "sub_mount_renamed_bracket_moved.step",
 }
 
 ROOT = "rig"
 MOUNT = "motor_mount"
 MOUNT_PARTS = ["bracket", "motor"]
+MOUNT_RENAMED = "drive_mount"
+MOUNT_RENAMED_OTHER = "motor_carrier"
 # Holds only the mount, so it and the mount hold the same parts.
 WRAPPER = "mount_carrier"
 
@@ -56,7 +61,13 @@ def build(variant: str) -> cq.Assembly:
     mount_at = _add(MOUNT_AT, MOUNT_MOVE) if variant in ("mount_moved", "mount_and_bracket_moved") else MOUNT_AT
     if variant == "mount_moved_other":
         mount_at = _add(MOUNT_AT, MOUNT_MOVE_OTHER)
-    bracket_at = _add(BRACKET_AT, BRACKET_MOVE) if variant in ("mount_and_bracket_moved", "bracket_moved") else BRACKET_AT
+    bracket_moved = variant in ("mount_and_bracket_moved", "bracket_moved", "mount_renamed_bracket_moved")
+    bracket_at = _add(BRACKET_AT, BRACKET_MOVE) if bracket_moved else BRACKET_AT
+    mount_name = MOUNT
+    if variant in ("mount_renamed", "mount_renamed_bracket_moved"):
+        mount_name = MOUNT_RENAMED
+    if variant == "mount_renamed_other":
+        mount_name = MOUNT_RENAMED_OTHER
 
     mount_loc = cq.Location(mount_at, (0, 0, 1), MOUNT_TURN_DEG)
     bracket_loc = cq.Location(bracket_at)
@@ -77,7 +88,7 @@ def build(variant: str) -> cq.Assembly:
         assembly.add(motor, name="motor", loc=mount_loc * motor_loc, material=steel)
     elif variant != "mount_removed":  # that variant drops the mount and both its parts
         mount = (
-            cq.Assembly(name=MOUNT)
+            cq.Assembly(name=mount_name)
             .add(bracket, name="bracket", loc=bracket_loc)
             .add(motor, name="motor", loc=motor_loc, material=steel)
         )
@@ -85,7 +96,7 @@ def build(variant: str) -> cq.Assembly:
             # The same mount at the same world placement, one level deeper.
             assembly.add(cq.Assembly(name=WRAPPER).add(mount, name=MOUNT), name=WRAPPER, loc=mount_loc)
         else:
-            assembly.add(mount, name=MOUNT, loc=mount_loc)
+            assembly.add(mount, name=mount_name, loc=mount_loc)
     return assembly
 
 
