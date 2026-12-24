@@ -603,6 +603,20 @@ Viewer, FastAPI.
   `--take` for its part. A resolved merge prints the commit as `commit`
   does, with the resolution lines; conflicts left over are printed as
   before and the command exits 1.
+- **Part boxes (interference stretch goal).** Each placed part gets an
+  oriented box from what the descriptors already hold: the principal axes
+  of its world pose, centred on the world centroid, half extents OBB dims
+  / 2 plus the centroid offset's size on each axis (the offset's sign is
+  not kept on weakly fixed axes, and the third axis may be flipped, so
+  growing by it holds the true box either way). With tied inertia
+  eigenvalues the axes in the tied plane are arbitrary, so the two tied
+  half extents become the radius of the circle around them (all three
+  for a full tie). Two boxes interfere when the separating axis test (the
+  3 + 3 face axes and 9 edge cross products) finds overlap deeper than
+  INTERFERENCE_TOL_MM = MOVE_TOL_MM on every axis, so touching faces
+  don't count. Boxes are crude: a tilted principal frame (the fixture
+  bracket's off-centre hole tilts it 0.8 degrees) makes a part standing
+  on another overlap it as boxes.
 
 ## Manifest schema (what a commit stores)
 
