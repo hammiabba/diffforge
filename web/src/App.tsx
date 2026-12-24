@@ -1,12 +1,29 @@
-import { useEffect, useState } from "react";
-import { type Commit, fetchBranches, fetchLog } from "./api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { type Commit, type Diff, fetchBranches, fetchDiff, fetchLog } from "./api";
+import { KIND_COLORS } from "./colors";
 import { defaultPair, orderPair } from "./graph";
 import HistoryGraph from "./HistoryGraph";
+import { sceneItems } from "./scene";
+import Viewer3D from "./Viewer3D";
+
+const LEGEND: [string, string][] = [
+  ["added", KIND_COLORS.added],
+  ["removed (A)", KIND_COLORS.removed],
+  ["moved", KIND_COLORS.moved],
+  ["geometry", KIND_COLORS.geometry_changed],
+  ["material", KIND_COLORS.material_changed],
+  ["ambiguous", KIND_COLORS.ambiguous],
+  ["unchanged", KIND_COLORS.unchanged],
+];
 
 export default function App() {
   const [commits, setCommits] = useState<Commit[]>([]);
   const [pair, setPair] = useState<{ a: string; b: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [diff, setDiff] = useState<Diff | null>(null);
+  const [showUnchanged, setShowUnchanged] = useState(true);
+  const [fitRequest, setFitRequest] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -18,6 +35,22 @@ export default function App() {
       .catch((e: Error) => setError(e.message));
   }, []);
 
+  useEffect(() => {
+    if (pair === null) return;
+    let stale = false;
+    fetchDiff(pair.a, pair.b)
+      .then((found) => {
+        if (!stale) {
+          setDiff(found);
+          setSelected(null);
+        }
+      })
+      .catch((e: Error) => setError(e.message));
+    return () => {
+      stale = true;
+    };
+  }, [pair]);
+
   const pick = (id: string) => {
     if (pending === null) {
       setPending(id);
@@ -27,15 +60,50 @@ export default function App() {
     }
   };
 
+  const items = useMemo(() => (diff ? sceneItems(diff, showUnchanged) : []), [diff, showUnchanged]);
+  const highlighted = useMemo(() => new Set(selected ? [selected] : []), [selected]);
+  const onError = useCallback((message: string) => setError(message), []);
+
   return (
     <div className="layout">
       <aside className="panel history">
         <h2>History</h2>
-        {error && <p className="error">{error}</p>}
         <HistoryGraph commits={commits} a={pair?.a ?? null} b={pair?.b ?? null} pending={pending} onPick={pick} />
       </aside>
       <main className="panel view">
-        <h2>Diff</h2>
+        <div className="toolbar">
+          <span className="pair">
+            {diff ? (
+              <>
+                A <code>{diff.a.slice(0, 7)}</code> → B <code>{diff.b.slice(0, 7)}</code>
+              </>
+            ) : (
+              "No commits yet"
+            )}
+          </span>
+          <label>
+            <input type="checkbox" checked={showUnchanged} onChange={(e) => setShowUnchanged(e.target.checked)} /> show
+            unchanged
+          </label>
+          <button onClick={() => setFitRequest((n) => n + 1)}>Fit to view</button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        <Viewer3D
+          items={items}
+          diffKey={diff ? `${diff.a} ${diff.b}` : ""}
+          highlighted={highlighted}
+          fitRequest={fitRequest}
+          onPick={setSelected}
+          onError={onError}
+        />
+        <ul className="legend">
+          {LEGEND.map(([name, color]) => (
+            <li key={name}>
+              <span className="swatch" style={{ background: color }} />
+              {name}
+            </li>
+          ))}
+        </ul>
       </main>
       <aside className="panel changelog">
         <h2>Changelog</h2>

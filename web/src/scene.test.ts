@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import type { Diff, Instance, Kind } from "./api";
+import { GHOST_OPACITY, KIND_COLORS, REMOVED_OPACITY } from "./colors";
+import { sceneItems } from "./scene";
+
+const I = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+];
+
+function instance(id: number, name: string, kind: Kind, changes: string[] = kind === "unchanged" ? [] : [kind]): Instance {
+  return { id, name, parent: 0, part_ref: `p${name}`, material: null, pose: I, kind, changes };
+}
+
+const root = (id: number): Instance => ({ ...instance(id, "rig", "unchanged"), parent: null, part_ref: null });
+
+// The demo pair: washer swapped for a nut, bolt moved and renamed, plate untouched.
+const DIFF: Diff = {
+  a: "a",
+  b: "b",
+  records: [
+    { kind: "removed", before_ref: 1, after_ref: null, detail: { name: "washer" } },
+    { kind: "added", before_ref: null, after_ref: 1, detail: { name: "nut" } },
+    { kind: "moved", before_ref: 2, after_ref: 2, detail: {} },
+    { kind: "renamed", before_ref: 2, after_ref: 2, detail: { before: "bolt", after: "bolt_m5" } },
+  ],
+  before: [root(0), instance(1, "washer", "removed"), instance(2, "bolt", "moved", ["moved", "renamed"]), instance(3, "plate", "unchanged")],
+  after: [root(0), instance(1, "nut", "added"), instance(2, "bolt_m5", "moved", ["moved", "renamed"]), instance(3, "plate", "unchanged")],
+  changelog: { summary: "", sections: [] },
+};
+
+describe("sceneItems", () => {
+  it("draws B's parts, A's removed part and a ghost of the moved one, and no subassembly", () => {
+    const items = sceneItems(DIFF, true);
+    expect(items.map((i) => [i.key, i.look.color, i.look.opacity])).toEqual([
+      ["before:1", KIND_COLORS.removed, REMOVED_OPACITY],
+      ["before:2", KIND_COLORS.moved, GHOST_OPACITY],
+      ["after:1", KIND_COLORS.added, 1],
+      ["after:2", KIND_COLORS.moved, 1],
+      ["after:3", KIND_COLORS.unchanged, 1],
+    ]);
+  });
+
+  it("labels a renamed part with its old name", () => {
+    const labels = Object.fromEntries(sceneItems(DIFF, true).map((i) => [i.key, i.label]));
+    expect(labels["after:2"]).toBe("bolt_m5 (was bolt)");
+    expect(labels["after:3"]).toBeNull();
+    expect(labels["before:2"]).toBeNull();
+  });
+
+  it("hides unchanged and merely renamed parts when asked", () => {
+    const renamedOnly = { ...DIFF, after: [...DIFF.after, instance(4, "base_block", "renamed")] };
+    const keys = sceneItems(renamedOnly, false).map((i) => i.key);
+    expect(keys).toEqual(["before:1", "before:2", "after:1", "after:2"]);
+  });
+});

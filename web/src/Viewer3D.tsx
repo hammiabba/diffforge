@@ -1,0 +1,247 @@
+import { useEffect, useRef } from "react";
+import {
+  Box3,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  Float32BufferAttribute,
+  Group,
+  HemisphereLight,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Raycaster,
+  Scene,
+  Sphere,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { fetchMesh } from "./api";
+import { meshCache } from "./meshes";
+import { poseToElements } from "./pose";
+import type { SceneItem } from "./scene";
+
+const getMesh = meshCache(fetchMesh);
+const geometries = new Map<string, Promise<BufferGeometry>>();
+
+/** One shared three.js geometry per part_ref, built from its cached mesh. */
+function geometryFor(partRef: string): Promise<BufferGeometry> {
+  let geometry = geometries.get(partRef);
+  if (geometry === undefined) {
+    geometry = getMesh(partRef).then((mesh) => {
+      const g = new BufferGeometry();
+      g.setAttribute("position", new Float32BufferAttribute(mesh.vertices, 3));
+      g.setAttribute("normal", new Float32BufferAttribute(mesh.normals, 3));
+      g.setIndex(mesh.indices);
+      return g;
+    });
+    geometries.set(partRef, geometry);
+    geometry.catch(() => geometries.delete(partRef));
+  }
+  return geometry;
+}
+
+const HIGHLIGHT = new Color("#3a3a3a");
+const NO_GLOW = new Color("#000000");
+// A pointer that moves less than this between press and release is a click, not an orbit.
+const CLICK_SLOP_PX = 4;
+
+interface Props {
+  items: SceneItem[];
+  diffKey: string; // changes when another pair of commits is shown, to refit the camera
+  highlighted: Set<string>;
+  fitRequest: number; // bumped by the Fit button
+  onPick: (key: string | null) => void;
+  onError: (message: string) => void;
+}
+
+interface Stage {
+  renderer: WebGLRenderer;
+  labels: CSS2DRenderer;
+  scene: Scene;
+  camera: PerspectiveCamera;
+  controls: OrbitControls;
+  parts: Group;
+}
+
+export default function Viewer3D({ items, diffKey, highlighted, fitRequest, onPick, onError }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const stage = useRef<Stage | null>(null);
+  const fitted = useRef<string | null>(null);
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+
+  // The renderer, camera and controls live as long as the component.
+  useEffect(() => {
+    const el = host.current!;
+    const renderer = new WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setClearColor("#fafbfc");
+    el.appendChild(renderer.domElement);
+    const labels = new CSS2DRenderer();
+    labels.domElement.className = "labels";
+    el.appendChild(labels.domElement);
+
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(40, 1, 0.1, 1e5);
+    camera.up.set(0, 0, 1); // CAD models are Z up
+    camera.position.set(300, -300, 240);
+    scene.add(new HemisphereLight("#ffffff", "#8090a0", 1.6));
+    const sun = new DirectionalLight("#ffffff", 1.6);
+    sun.position.set(1, -2, 3);
+    camera.add(sun); // light from the viewer's side, wherever they orbit
+    scene.add(camera);
+    const parts = new Group();
+    scene.add(parts);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const resize = () => {
+      const { clientWidth: w, clientHeight: h } = el;
+      renderer.setSize(w, h);
+      labels.setSize(w, h);
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    resize();
+
+    let frame = 0;
+    const loop = () => {
+      controls.update();
+      renderer.render(scene, camera);
+      labels.render(scene, camera);
+      frame = requestAnimationFrame(loop);
+    };
+    loop();
+
+    // Picking: the nearest solid part under the pointer, else the nearest ghost.
+    const down = new Vector2();
+    const raycaster = new Raycaster();
+    const onDown = (e: PointerEvent) => down.set(e.clientX, e.clientY);
+    const onUp = (e: PointerEvent) => {
+      if (down.distanceTo(new Vector2(e.clientX, e.clientY)) > CLICK_SLOP_PX) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(parts.children, false);
+      const solid = hits.find((hit) => ((hit.object as Mesh).material as MeshStandardMaterial).opacity === 1);
+      const hit = solid ?? hits[0];
+      onPickRef.current(hit ? (hit.object.userData.key as string) : null);
+    };
+    renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointerup", onUp);
+
+    stage.current = { renderer, labels, scene, camera, controls, parts };
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      controls.dispose();
+      renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointerup", onUp);
+      clearParts(parts);
+      renderer.dispose();
+      el.removeChild(renderer.domElement);
+      el.removeChild(labels.domElement);
+      stage.current = null;
+    };
+  }, []);
+
+  // Rebuild the parts whenever the items change. Geometry is shared and cached;
+  // only materials and labels are made per instance.
+  useEffect(() => {
+    const s = stage.current!;
+    let stale = false;
+    Promise.all(items.map((item) => geometryFor(item.partRef)))
+      .then((found) => {
+        if (stale) return;
+        clearParts(s.parts);
+        items.forEach((item, i) => s.parts.add(partMesh(item, found[i])));
+        applyHighlight(s.parts, highlighted);
+        if (fitted.current !== diffKey) {
+          fitted.current = diffKey;
+          fit(s);
+        }
+      })
+      .catch((e: Error) => onError(`could not load part meshes: ${e.message}`));
+    return () => {
+      stale = true;
+    };
+    // highlighted is left out on purpose: it has its own effect and must not rebuild the scene.
+  }, [items, diffKey, onError]);
+
+  useEffect(() => {
+    if (stage.current) applyHighlight(stage.current.parts, highlighted);
+  }, [highlighted]);
+
+  useEffect(() => {
+    if (stage.current && fitRequest > 0) fit(stage.current);
+  }, [fitRequest]);
+
+  return <div className="viewport" ref={host} />;
+}
+
+function partMesh(item: SceneItem, geometry: BufferGeometry): Mesh {
+  const translucent = item.look.opacity < 1;
+  const material = new MeshStandardMaterial({
+    color: item.look.color,
+    opacity: item.look.opacity,
+    transparent: translucent,
+    // See-through parts must not hide the solid parts behind them.
+    depthWrite: !translucent,
+    metalness: 0.1,
+    roughness: 0.7,
+  });
+  const mesh = new Mesh(geometry, material);
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.fromArray(poseToElements(item.pose));
+  mesh.userData.key = item.key;
+  mesh.renderOrder = translucent ? 1 : 0;
+  if (item.label !== null) {
+    const tag = document.createElement("div");
+    tag.className = "part-label";
+    tag.textContent = item.label;
+    mesh.add(new CSS2DObject(tag));
+  }
+  return mesh;
+}
+
+function clearParts(parts: Group) {
+  for (const child of [...parts.children]) {
+    const mesh = child as Mesh;
+    (mesh.material as MeshStandardMaterial).dispose();
+    for (const label of [...mesh.children]) {
+      mesh.remove(label);
+      (label as CSS2DObject).element.remove();
+    }
+    parts.remove(mesh);
+  }
+}
+
+function applyHighlight(parts: Group, highlighted: Set<string>) {
+  for (const child of parts.children) {
+    const material = (child as Mesh).material as MeshStandardMaterial;
+    material.emissive.copy(highlighted.has(child.userData.key) ? HIGHLIGHT : NO_GLOW);
+  }
+}
+
+/** Point the camera at everything drawn, from the same viewing direction, so it all fits. */
+function fit({ camera, controls, parts }: Stage) {
+  const box = new Box3().setFromObject(parts);
+  if (box.isEmpty()) return;
+  const sphere = box.getBoundingSphere(new Sphere());
+  const radius = Math.max(sphere.radius, 1);
+  const distance = radius / Math.sin((camera.fov * Math.PI) / 360);
+  const direction = new Vector3().subVectors(camera.position, controls.target).normalize();
+  camera.position.copy(sphere.center).addScaledVector(direction, distance * 1.1);
+  camera.near = distance / 100;
+  camera.far = distance * 100;
+  camera.updateProjectionMatrix();
+  controls.target.copy(sphere.center);
+  controls.update();
+}

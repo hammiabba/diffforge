@@ -784,6 +784,16 @@ writing.
   part_ref and kept in memory, so identical instances cost one request
   and one three.js geometry; a failed fetch is forgotten and retried on
   the next request.
+- **3D view (`scene.ts`, `Viewer3D.tsx`).** For the selected pair the
+  viewer fetches `/api/diff?a=&b=` and draws, per `colors.ts`, every leaf
+  with a look (subassemblies have no mesh). A renamed part's label reads
+  "bolt_m5 (was bolt)". Z is up, as in CAD. Orbit controls; the camera
+  fits everything drawn when a new pair loads and on "Fit to view",
+  keeping the viewing direction. Translucent parts are drawn after solid
+  ones and do not write depth, so a ghost never hides a part. Clicking
+  (a press and release less than 4 px apart, so orbiting is not a click)
+  picks the nearest solid part under the pointer, else the nearest
+  translucent one.
 
 ## Manifest schema (what a commit stores)
 

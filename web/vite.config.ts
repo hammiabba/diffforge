@@ -12,6 +12,8 @@ export default defineConfig({
     outDir: "dist",
     // Every asset is bundled; nothing is fetched from a CDN at runtime.
     assetsInlineLimit: 0,
+    // three.js alone is about 600 kB minified; one bundle is fine for a local tool.
+    chunkSizeWarningLimit: 1000,
   },
   test: {
     environment: "node",
