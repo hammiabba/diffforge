@@ -626,7 +626,9 @@ Viewer, FastAPI.
   So parts that already touched, or that one branch put into each other
   itself, are not reported; the merge's own doing is. Warnings
   (`MergeResult.interferences`, each naming the two parts) never block or
-  change the commit, and are not conflicts.
+  change the commit, and are not conflicts. The CLI prints one line per
+  warning after the commit line: "warning: bolt_3 and bracket interfere:
+  their boxes overlap in the merge but on neither branch", and exits 0.
 
 ## Manifest schema (what a commit stores)
 

@@ -238,6 +238,16 @@ def test_merge_resolves_conflicts_by_taking_a_side(workdir, capsys, flags, winne
     assert out.endswith("No changes.\n") == (winner == "theirs")
 
 
+def test_merge_warns_about_parts_it_puts_into_each_other(workdir, capsys):
+    _fork(capsys, "bracket_moved_onto_bolt", "bolt_added")
+    code, out, _ = _run(capsys, "merge", "variant")
+    assert code == 0
+    assert out.endswith(
+        "] Merge variant into main\n"
+        "warning: bolt_3 and bracket interfere: their boxes overlap in the merge but on neither branch\n"
+    )
+
+
 def test_merge_refuses_a_bad_take_part(workdir, capsys):
     _fork(capsys, "bracket_moved", "bracket_moved_other")
     code, _, err = _run(capsys, "merge", "variant", "--take-part", "bracket")

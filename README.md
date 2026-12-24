@@ -222,6 +222,18 @@ Taking a side does not settle an ambiguous match, a regrouping, or an
 inconsistent matching, since there it is unknown which part is which.
 Those stay conflicts, and nothing is written.
 
+A clean merge can still be physically wrong: one branch moves a bracket
+over a hole, the other puts a bolt in that hole. After committing a
+merge, DiffForge boxes every part (its oriented bounding box, placed in
+the assembly) and warns about pairs that overlap in the merge but on
+neither branch. Warnings do not block the commit:
+
+```
+$ diffforge merge bolts
+[c41d07e95a18] Merge bolts into main
+warning: bolt_3 and bracket interfere: their boxes overlap in the merge but on neither branch
+```
+
 ## Limitations
 
 - Moves of reshaped parts use the definition frame. When a part's shape
@@ -241,9 +253,11 @@ Those stay conflicts, and nothing is written.
   touch those parts.
 - A criss-cross history (two branches that merged each other) has more
   than one merge base. Merge refuses it rather than pick one.
-- A clean merge can still be physically wrong: one branch moves a
-  bracket, the other adds bolts through the old hole position. No
-  interference check is done yet.
+- The interference check uses boxes, not exact geometry. It can warn
+  about parts that only come close, and it never proves parts are clear
+  beyond their boxes. A tilted principal frame makes a part standing on
+  another overlap it as boxes, so only overlaps that neither branch had
+  are reported.
 - Tree hashes are only comparable within one machine. The same file can
   hash differently on another platform, because float results land on
   different sides of a quantization step. The diff and matcher are what

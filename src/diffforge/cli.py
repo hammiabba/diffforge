@@ -129,6 +129,9 @@ def _merge(args: argparse.Namespace) -> int:
         print(f"Fast-forward {repo.current_branch()} to {result.commit[:12]}")
     elif result.status == "merged":
         print(f"[{result.commit[:12]}] {repo.read_commit(result.commit).message}")
+        for interference in result.interferences:
+            a, b = interference.parts
+            print(f"warning: {a} and {b} interfere: their boxes overlap in the merge but on neither branch")
     else:
         base, theirs = result.base, repo.resolve(args.branch)
         names = {n.instance_id: n.name for n in repo.read_tree(repo.read_commit(base).tree).nodes}
