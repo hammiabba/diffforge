@@ -248,6 +248,16 @@ def test_renamed_subassembly_with_a_part_moved_inside_it(repo):
     assert _kinds(diff(repo, a, b)) == ["moved", "renamed"]
 
 
+def test_changelog_shows_a_subassembly_rename_on_one_line(repo):
+    a, b = _commits(repo, "base", "mount_renamed")
+    assert render(diff(repo, a, b), leaves(repo, a), leaves(repo, b)) == (
+        "5 parts before, 5 after: 5 unchanged, 1 renamed\n"
+        "\n"
+        "Renamed\n"
+        f"  {MOUNT_RENAMED} (subassembly, 2 parts): renamed from {MOUNT}\n"
+    )
+
+
 def test_subassembly_moved_as_a_whole_is_exactly_one_moved_record(repo):
     a, b = _commits(repo, "base", "mount_moved")
     (record,) = diff(repo, a, b)

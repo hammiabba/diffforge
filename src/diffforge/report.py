@@ -164,7 +164,8 @@ def _summary(changes: list[ChangeRecord], before: list[Leaf], after: list[Leaf])
         if r.kind == "restructured":
             # The refs are the parent subassemblies; the parts are listed.
             touched.update(r.detail["parts_before"])
-        if "subassembly" in r.detail:
+        if "subassembly" in r.detail and r.kind != "renamed":
+            # A subassembly move touches its parts; a new name does not.
             touched.update(r.detail["subassembly"]["parts_before"])
     unchanged = sum(1 for leaf in before if leaf.instance_id not in touched)
 
@@ -182,6 +183,8 @@ def _describe(r: ChangeRecord, leaves_before: dict[int, Leaf], names_before: dic
     if r.kind == "geometry_changed":
         return _geometry(r.detail, leaves_before[r.before_ref])
     if r.kind == "renamed":
+        if "subassembly" in r.detail:
+            return f"renamed from {_parent(r.detail['before'])}"
         return f"renamed from {names_before[r.before_ref]}"
     if r.kind == "material_changed":
         a, b = r.detail["before"], r.detail["after"]

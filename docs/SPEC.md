@@ -343,7 +343,9 @@ calibration (D5), merge.
   part does. Its refs are the two subassemblies' instance ids and its
   detail adds subassembly: {name, parts_before, parts_after} (every leaf
   below it on each side). Names never decide the subassembly match, so a
-  rename is reported, not mistaken for a removal and an addition.
+  rename is reported, not mistaken for a removal and an addition. The
+  changelog prints "drive_mount (subassembly, 2 parts): renamed from
+  motor_mount", and the summary does not count the parts as touched.
 - **Moved roll-up (D4).** Matched subassemblies are walked from the top
   down, nested by A's tree. Each subassembly and each matched leaf is
   judged against the reference motion: the move of the nearest enclosing
