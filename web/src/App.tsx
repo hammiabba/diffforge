@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { type Commit, type Diff, fetchBranches, fetchDiff, fetchLog } from "./api";
 import { KIND_COLORS } from "./colors";
 import { defaultPair, orderPair } from "./graph";
+import Changelog from "./Changelog";
 import HistoryGraph from "./HistoryGraph";
+import { lineKeys, linesForKey } from "./links";
 import { sceneItems } from "./scene";
 import Viewer3D from "./Viewer3D";
 
@@ -24,6 +26,7 @@ export default function App() {
   const [showUnchanged, setShowUnchanged] = useState(true);
   const [fitRequest, setFitRequest] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,6 +46,7 @@ export default function App() {
         if (!stale) {
           setDiff(found);
           setSelected(null);
+          setHovered(null);
         }
       })
       .catch((e: Error) => setError(e.message));
@@ -61,7 +65,13 @@ export default function App() {
   };
 
   const items = useMemo(() => (diff ? sceneItems(diff, showUnchanged) : []), [diff, showUnchanged]);
-  const highlighted = useMemo(() => new Set(selected ? [selected] : []), [selected]);
+  // The parts of the hovered line, and the part clicked in 3D.
+  const highlighted = useMemo(() => {
+    const keys = diff && hovered ? lineKeys(diff.changelog, hovered) : new Set<string>();
+    if (selected) keys.add(selected);
+    return keys;
+  }, [diff, hovered, selected]);
+  const picked = useMemo(() => (diff && selected ? linesForKey(diff.changelog, selected) : []), [diff, selected]);
   const onError = useCallback((message: string) => setError(message), []);
 
   return (
@@ -107,6 +117,7 @@ export default function App() {
       </main>
       <aside className="panel changelog">
         <h2>Changelog</h2>
+        <Changelog changelog={diff?.changelog ?? null} picked={picked} onHover={setHovered} />
       </aside>
     </div>
   );

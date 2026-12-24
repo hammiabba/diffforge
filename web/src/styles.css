@@ -209,3 +209,48 @@ body,
   border-radius: 2px;
   vertical-align: -1px;
 }
+
+.changelog-body {
+  padding: 4px 12px 16px;
+}
+
+.changelog-body .summary {
+  margin: 8px 0;
+  color: #44546f;
+}
+
+.changelog-body h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.changelog-body h3 .swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+.changelog-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changelog-body li {
+  padding: 3px 6px;
+  border-radius: 3px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  cursor: default;
+}
+
+.changelog-body li:hover {
+  background: #f1f2f4;
+}
+
+.changelog-body li.picked {
+  background: #fff3c4;
+}

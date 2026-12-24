@@ -794,6 +794,12 @@ writing.
   (a press and release less than 4 px apart, so orbiting is not a click)
   picks the nearest solid part under the pointer, else the nearest
   translucent one.
+- **Changelog panel (`links.ts`).** The `changelog` of the diff, shown as
+  the text report: summary, then each section's heading and lines in
+  order ("No changes." when there are none). Parts are keyed by side and
+  instance id, since an id is stable within one commit only. Hovering a
+  line highlights every part its `before` and `after` name; clicking a
+  part in 3D marks every line naming it and scrolls to the first.
 
 ## Manifest schema (what a commit stores)
 
