@@ -830,7 +830,8 @@ tagged with the phase where it gets built.
    - *Named limitation:* disjoint part sets can still conflict physically
      (branch A moves the bracket, branch B adds bolts through the old hole
      position: clean merge, wrong assembly). A bounding-box interference
-     check after merge is the stretch goal that catches the crude version.
+     check after merge catches the crude version (built in Phase 3 part B,
+     as warnings).
 5. **History.** Version graph UI plus a Git-shaped CLI
    (`init / commit / branch / diff / merge / log`).
 
@@ -879,7 +880,8 @@ tagged with the phase where it gets built.
     other (symmetric parts, near-duplicates), report "ambiguous" instead of
     letting the Hungarian pick silently. Measured as its own category.
   - Three-way merge needs consistent matching base→A and base→B, one more
-    place matching errors can spread, so consistency checks are required.
+    place matching errors can spread, so consistency checks are required
+    (built in Phase 3 part B: a contradiction stops the merge).
 - **Assembly tree hashing.** Merkle-style tree over part instances, as a
   design choice for content identity. Not a performance claim: demo
   assemblies are 10 to 50 parts and mostly flat, so pruning saves nothing
@@ -984,6 +986,6 @@ flag. Ninety seconds.
   as missing and get no weight in matching (step 5).
 - Merge output is a manifest + conflict report, not a regenerated native
   CAD file. Physical interference after a clean merge is a named
-  limitation with a stretch-goal check.
+  limitation; the box check warns about the crude cases only.
 - APS free-tier limits apply to Model Derivative translations; cache them
   and keep demo assemblies small.

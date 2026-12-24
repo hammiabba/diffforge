@@ -35,7 +35,9 @@ commits, matching, per-attribute diff, a text changelog, and a minimal
 CLI. Phase 2 so far adds branches, a merge base, subassembly roll-up in
 the diff, and a calibration harness that measures descriptor noise
 across exports. Phase 3 part A adds three-way merge with conflict
-detection and `diffforge merge`.
+detection and `diffforge merge`. Part B adds a consistency check on the
+two branches' matchings, conflict resolution with `--take` and
+`--take-part`, and a bounding-box interference warning after a merge.
 
 ## Install
 
