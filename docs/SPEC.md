@@ -448,6 +448,118 @@ a later part, from real Fusion and Onshape exports.
   inertia tie (EIGEN_GAP_TOL), so the shaft is `inertia_degenerate` like
   the pulley and washer, and its box and centroid are not compared.
 
+## Phase 2, part B2: evaluation harness
+
+Measures how often `diff()` reports what really changed, against cases
+whose changes are known. Like B1 it measures and changes no threshold:
+thresholds tuned to these cases would make the numbers meaningless (see
+Evaluation).
+
+- **Case format.** A folder with `a.step`, `b.step` and `expected.json`:
+  `{id, category, changes: [{kind, before, after, detail}], pairs}`.
+  `id` defaults to the folder name; other top-level keys are kept as
+  case info (the sweep's `sweep_mm`). Parts are named by instance name,
+  since instance ids only mean something within one commit, so names
+  must be unique on each side; a repeated name makes the case an error,
+  not a score. `before` and `after` are the names in a and b (null for an
+  added or removed part); a subassembly record uses the subassembly's
+  names. `detail` maps a flat key to `{value, tol}`: moved
+  `distance_mm`, `rotation_deg`; geometry_changed `radii_removed`,
+  `radii_added` (distinct radii, as in the record), `volume_delta`;
+  material_changed `material_before`, `material_after`. Numbers compare
+  with the absolute `tol`, lists element by element after sorting,
+  strings and null exactly. `pairs` is optional: the leaves of a and b
+  that are the same part, `[[name in a, name in b], ...]`.
+- **Running.** Each case gets its own scratch repository, because within
+  one repository a part takes the PartRecord of an earlier part that
+  matches it within tolerance, which would couple cases. a and b are
+  committed and compared with `compare()`; records are turned into names
+  through each commit's tree, and the matcher's trusted pairs (ambiguous
+  picks excluded) are the reported pairing. A case that can't be read is
+  counted and listed as an error, not scored.
+- **Scoring.** A reported record is a hit when its kind and both names
+  equal an expected record's; each record counts once. Per kind and over
+  all records: precision = hits / reported, recall = hits / expected.
+  Confusion table, expected kind against reported kind: hits on the
+  diagonal; a miss and a leftover reported record sharing a part name
+  are one off-diagonal entry; the rest pair with `none`. Detail is
+  checked on hits only; its error is the absolute difference (the
+  largest over list elements; infinite when missing, null or of another
+  length), and an error over `tol` fails the case while the hit still
+  counts. Matching accuracy = true pairs the matcher made as trusted /
+  all true pairs; pairs it made that are not true are counted as wrong
+  pairs. False-change rate = zero-change cases with any record / all
+  zero-change cases. Ambiguity rate = cases with an ambiguous record /
+  cases run. A case passes with no miss, no extra record, every detail
+  within tolerance, and its pairs exactly right.
+- **Generator** (`tests/eval/make_cases.py`). Three base assemblies:
+  `plate` (a 160 mm plate, four identical bolts, an L bracket, a spacer,
+  a block, a cover with one hole), `rig` (a plate, two bolts, a
+  `motor_mount` subassembly turned 30° holding a clip bracket and a
+  motor, a lid with one hole, a standoff) and `frame` (400 mm across:
+  identical rails and cross bars, a `sensor_mount` subassembly turned
+  90°, a deck, three 1 mm washers, two pins). Categories, in turn:
+  - `move`: one part, 0.1 to 50 mm (log-uniform) in a random direction.
+  - `small_move`: 1.5 to 20 times 1e-3 mm, just above MOVE_TOL_MM.
+  - `rotate`: a chiral part, 5° to 175° about a random axis through its
+    centroid: moved, distance 0, that angle.
+  - `hole_radius`: the one through hole of a part, diameter 0.5 to 3 mm
+    larger or smaller: geometry_changed with the old and new radius and
+    the volume change.
+  - `add`, `remove`: a new pin, nut or washer; any part.
+  - `material`: a new material name, only on parts whose material
+    survives the export (below).
+  - `rename`: one or two parts.
+  - `identical_reordered`: identical parts written in another order,
+    half the time with names moved between them; renamed for each moved
+    name, pairs by position.
+  - `mirror_swap`: a chiral part replaced in place by its mirror image:
+    removed + added (D3).
+  - `symmetric`: a turn the part's symmetry hides (a round part about
+    its axis, a box 180° about one of its axes, the holed plate 180°
+    about the axis its hole lies on): zero changes.
+  - `subassembly_move`: one moved record for the subassembly (D4).
+  - `move_reshape`: a box stretched along one axis and moved: moved and
+    geometry_changed.
+  - `reexport_inch`, `reexport_ap242`, `reexport_order`: the same model
+    in inches, as AP242, or with its parts written in another order:
+    zero changes.
+
+  Case k of seed s uses numpy's generator seeded with (s, k) and
+  category k mod 16, so the 20-case CI run is the start of the 200-case
+  run. Expected changes and pairs come from the mutation, never from
+  running diff; the generator imports nothing from `diffforge` (a test
+  checks), and tests check the ground truth against the built geometry
+  (displacement of the world centroid, rotation angle, the symmetric
+  turn leaving no volume over). Detail tolerances (1e-6 mm distance,
+  1e-4° rotation, 1e-6 mm radius, 1e-3 mm³ volume) score how exactly
+  values are reported; they are not diff thresholds.
+- **Materials.** CadQuery 2.8 writes no material on a shape built with a
+  boolean (a hole, a cut, a fused bolt head), so the generator gives
+  materials only to boxes, cylinders and washers that have a definition
+  of their own, and a test checks every base's materials survive the
+  round trip. Found on the first run, when a material swap on a holed
+  part was in neither file; it is the only change made to the
+  generator after running it, and it changed what the files contain,
+  not what diff is expected to report.
+- **Sweep.** One part of a random base moved by each of 1e-5 to 1000 mm
+  (14 distances, four trials each, random part and direction). Reported
+  per distance: trials detected and the largest distance error, and the
+  smallest distance from which every trial, at it and every larger
+  distance, was detected.
+- **Cache.** Cases are generated at evaluation time into a cache folder
+  (default `eval_cases/`, not committed). `expected.json` is written
+  last, and a case whose `expected.json` already matches is not
+  rewritten.
+- **CLI.** `diffforge eval [cases_dir] [--synthetic N] [--seed S]
+  [--sweep] [--csv path]`. Without `--synthetic` it scores every case
+  folder in `cases_dir`. It prints a markdown summary, every failing
+  case with what was expected, what was reported and what went wrong,
+  and writes one CSV row per case (default `eval.csv`). Failing cases
+  are measurements and do not change the exit code. Synthetic cases need
+  a source checkout, since the generator lives with the test fixtures.
+  CI runs `--synthetic 20 --seed 0`.
+
 ## Phase 3, part A: three-way merge
 
 Merges another branch into the current one at the attribute level (D6).
@@ -1143,6 +1255,10 @@ Total: **5 to 6 weeks part-time.**
   reported as restructured).
 - Report failure modes (symmetric parts, ambiguous principal axes, heavily
   modified parts) with numbers, not adjectives.
+- The harness for all of this is Phase 2, part B2. Its synthetic cases
+  are CadQuery parts written and read by OCC, so their numbers say
+  nothing about cross-kernel noise; the README keeps the latest full run
+  and the failure modes it found.
 - Phase 1 thresholds and fixtures were tuned together: placeholder
   values (MAX_PAIR_COST, AMBIGUITY_MARGIN, the skew bands) were chosen
   while looking at the fixtures, and some fixtures were adjusted until
