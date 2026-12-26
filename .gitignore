@@ -13,6 +13,10 @@ dist/
 .coverage
 htmlcov/
 
+# Evaluation: generated cases and per-case results
+eval_cases/
+eval.csv
+
 # macOS
 .DS_Store
 

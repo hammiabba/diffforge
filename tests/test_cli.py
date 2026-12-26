@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import eval.make_cases as make_cases
 import pytest
 from fixtures.make_diff_cases import FILES as DIFF
 from fixtures.make_merge_cases import FILES as MERGE
@@ -329,3 +330,47 @@ def test_serve_needs_a_repository(workdir, capsys, monkeypatch):
     code, _, err = _run(capsys, "serve")
     assert (code, calls) == (1, [])
     assert err.startswith("diffforge: not a diffforge repository")
+
+
+# --- eval -------------------------------------------------------------------
+
+
+def test_eval_generates_synthetic_cases_and_prints_the_summary(workdir, capsys):
+    code, out, err = _run(capsys, "eval", "cases", "--synthetic", "3", "--seed", "0", "--csv", "scores.csv")
+    assert code == 0
+    assert "## Evaluation: 3 cases" in out
+    assert "| **all** |" in out and "matching accuracy" in out
+    assert "3 cases written to scores.csv" in out
+    assert len((workdir / "scores.csv").read_text().splitlines()) == 4  # header + 3 rows
+    assert sorted(p.name for p in (workdir / "cases").iterdir()) == ["s0-000-move", "s0-001-small_move", "s0-002-rotate"]
+    assert "3/3" in err  # progress goes to stderr
+
+
+def test_eval_scores_an_existing_cases_folder_and_lists_failures(workdir, capsys):
+    case = workdir / "cases" / "inch"
+    case.mkdir(parents=True)
+    (case / "a.step").write_bytes(DIFF["base"].read_bytes())
+    (case / "b.step").write_bytes(DIFF["rotated"].read_bytes())
+    # The bracket did turn, so expecting nothing is a failing case.
+    (case / "expected.json").write_text('{"category": "hand", "changes": []}')
+    code, out, _ = _run(capsys, "eval", "cases")
+    assert code == 0  # failures are measurements, not errors
+    assert "## Failing cases (1)" in out
+    assert "- inch (hand)" in out and "not expected: moved(bracket)" in out
+    assert (workdir / "eval.csv").is_file()
+
+
+def test_eval_sweep_prints_the_sweep_table(workdir, capsys, monkeypatch):
+    small = make_cases.sweep_plans
+    monkeypatch.setattr(make_cases, "sweep_plans", lambda seed: small(seed, distances=(1e-5, 0.5), trials=1))
+    code, out, _ = _run(capsys, "eval", "cases", "--sweep")
+    assert code == 0
+    assert "## Move sweep" in out
+    assert "| 1e-05 | 1 | 0 |" in out and "| 0.5 | 1 | 1 |" in out
+    assert "## Evaluation" not in out  # no synthetic run asked for
+
+
+def test_eval_reports_a_folder_without_cases(workdir, capsys):
+    code, _, err = _run(capsys, "eval", str(workdir))
+    assert code == 1
+    assert "no case folders" in err

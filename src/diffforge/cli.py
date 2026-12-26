@@ -9,17 +9,23 @@ the viewer itself at / once it is built (web/dist).
 
 diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
+
+diffforge eval [cases_dir] [--synthetic N] [--seed S] [--sweep] [--csv path]
+needs no repository either: it scores diff() on case folders (a.step,
+b.step, expected.json), generating synthetic ones first if asked. It
+measures only, so failing cases do not change the exit code.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 from pathlib import Path
 
 import uvicorn
 
-from diffforge import calibrate
+from diffforge import calibrate, evaluate
 from diffforge.diff import diff
 from diffforge.interference import INTERFERENCE_MIN_VOLUME_MM3, Interference
 from diffforge.match import leaves
@@ -69,6 +75,16 @@ def main(argv: list[str] | None = None) -> int:
     measure = commands.add_parser("calibrate", help="measure descriptor noise across exports of the same parts")
     measure.add_argument("dir", help="folder of STEP files named <part>-<source>.step")
     measure.add_argument("--csv", default="calibration.csv", help="where to write every measurement (default: %(default)s)")
+
+    scoring = commands.add_parser("eval", help="score diff() against case folders with known changes")
+    scoring.add_argument(
+        "cases_dir", nargs="?", default=DEFAULT_CASES, help="folder of case folders, also where synthetic ones go "
+        "(default: %(default)s)"
+    )
+    scoring.add_argument("--synthetic", type=int, metavar="N", help="generate N synthetic cases first and score those")
+    scoring.add_argument("--seed", type=int, default=0, help="seed for synthetic cases (default: %(default)s)")
+    scoring.add_argument("--sweep", action="store_true", help="also run the move-distance sweep")
+    scoring.add_argument("--csv", default="eval.csv", help="where to write one row per case (default: %(default)s)")
 
     args = parser.parse_args(argv)
     try:
@@ -184,6 +200,46 @@ def _calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+DEFAULT_CASES = "eval_cases"
+# The synthetic generator lives with the test fixtures it builds on, so it
+# is only there in a source checkout, not in an installed package.
+TESTS_DIR = Path(__file__).resolve().parents[2] / "tests"
+
+
+def _eval(args: argparse.Namespace) -> int:
+    if args.synthetic is None and not args.sweep:
+        cases = evaluate.load_cases(args.cases_dir)
+    elif args.synthetic is not None:
+        folders = _generator().generate(args.cases_dir, args.synthetic, args.seed)
+        cases = [evaluate.load_case(f) for f in folders]
+    else:
+        cases = []
+    scores = evaluate.run_cases(cases, _progress)
+    if cases:
+        evaluate.write_csv(scores, args.csv)
+        print(evaluate.render_summary(evaluate.summarize(scores)))
+        print(evaluate.render_failures(scores), end="")
+        print(f"\n{len(scores)} cases written to {args.csv}")
+    if args.sweep:
+        folders = _generator().generate_sweep(args.cases_dir, args.seed)
+        sweep = evaluate.run_cases([evaluate.load_case(f) for f in folders], _progress)
+        print(("\n" if cases else "") + evaluate.render_sweep(evaluate.sweep_rows(sweep)), end="")
+    return 0
+
+
+def _generator():
+    if not (TESTS_DIR / "eval" / "make_cases.py").is_file():
+        raise FileNotFoundError("synthetic cases need a source checkout with tests/eval/make_cases.py")
+    if str(TESTS_DIR) not in sys.path:
+        sys.path.insert(0, str(TESTS_DIR))
+    return importlib.import_module("eval.make_cases")
+
+
+def _progress(done: int, total: int, score: evaluate.CaseScore) -> None:
+    # On stderr, so the markdown on stdout can be redirected to a file.
+    print(f"\r{done}/{total} {score.case_id:<40}", end="\n" if done == total else "", file=sys.stderr, flush=True)
+
+
 COMMANDS = {
     "init": _init,
     "commit": _commit,
@@ -194,6 +250,7 @@ COMMANDS = {
     "merge": _merge,
     "serve": _serve,
     "calibrate": _calibrate,
+    "eval": _eval,
 }
 
 
