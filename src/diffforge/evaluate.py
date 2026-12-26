@@ -33,10 +33,17 @@ the evaluation set would make the numbers meaningless (see the spec).
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import math
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from diffforge.diff import compare
+from diffforge.model import ChangeRecord, Tree
+from diffforge.store import Repo
 
 KINDS = (
     "added",
@@ -589,3 +596,70 @@ def _num(value: float) -> str:
     if value == 0 or 1e-3 <= abs(value) < 1e4:
         return f"{value:.3f}"
     return f"{value:.2e}"
+
+
+# --- running cases ------------------------------------------------------------
+
+AUTHOR = "diffforge eval <eval@localhost>"
+
+
+def run_case(case: Case) -> CaseScore:
+    """Commit a and b into a scratch repository, diff them and score the result.
+
+    Each case gets its own repository: within one, a part takes the
+    PartRecord of an earlier part that matches it within tolerance, so
+    cases sharing a store could change each other's results.
+    """
+    start = time.perf_counter()
+    try:
+        with tempfile.TemporaryDirectory(prefix="diffforge-eval-") as scratch:
+            repo = Repo.init(scratch, author=AUTHOR)
+            a = repo.commit(case.a, "a")
+            b = repo.commit(case.b, "b")
+            comparison = compare(repo, a.id, b.id)
+        names_a = unique_names(comparison.tree_a.tree, "a")
+        names_b = unique_names(comparison.tree_b.tree, "b")
+    except Exception as error:  # one unreadable case must not stop a run of hundreds
+        score = score_case(case.id, case.category, case.expected, ())
+        error = f"{type(error).__name__}: {error}"
+        return dataclasses.replace(score, error=error, seconds=time.perf_counter() - start, info=case.info)
+    reported = [predicted(r, names_a, names_b) for r in comparison.records]
+    matched = [(names_a[p.before], names_b[p.after]) for p in comparison.matching.matched]
+    score = score_case(case.id, case.category, case.expected, reported, case.pairs, matched)
+    return dataclasses.replace(score, seconds=time.perf_counter() - start, info=case.info)
+
+
+def unique_names(tree: Tree, side: str) -> dict[int, str]:
+    """Instance name by instance_id. Cases name parts, so a repeated name can't be scored."""
+    names = {node.instance_id: node.name for node in tree.nodes}
+    seen = set()
+    for name in names.values():
+        if name in seen:
+            raise ValueError(f"{side}.step: instance name {name!r} is used more than once")
+        seen.add(name)
+    return names
+
+
+def predicted(record: ChangeRecord, names_a: dict[int, str], names_b: dict[int, str]) -> Predicted:
+    before = None if record.before_ref is None else names_a[record.before_ref]
+    after = None if record.after_ref is None else names_b[record.after_ref]
+    d = record.detail
+    if record.kind == "moved":
+        detail = {"distance_mm": d["distance_mm"], "rotation_deg": d["rotation_deg"]}
+    elif record.kind == "geometry_changed":
+        radii = d["cylinder_radii"]
+        detail = {"radii_removed": radii["removed"], "radii_added": radii["added"], "volume_delta": d["volume_delta"]}
+    elif record.kind == "material_changed":
+        detail = {"material_before": d["before"]["name"], "material_after": d["after"]["name"]}
+    else:
+        detail = {}
+    return Predicted(record.kind, before, after, detail)
+
+
+def run_cases(cases: list[Case], progress=None) -> list[CaseScore]:
+    scores = []
+    for i, case in enumerate(cases):
+        scores.append(run_case(case))
+        if progress is not None:
+            progress(i + 1, len(cases), scores[-1])
+    return scores

@@ -1,11 +1,24 @@
-"""Evaluation harness: case format and scorer."""
+"""Evaluation harness: case format, scorer and case runner."""
 
 import csv
 import dataclasses
 import json
 import math
+import shutil
 
+import numpy as np
 import pytest
+from fixtures.make_diff_cases import (
+    BOLT_POSITIONS,
+    BRACKET_TURN_DEG,
+    DEMO_BOLT_MOVE,
+    DEMO_HOLE_AFTER,
+    DEMO_HOLE_BEFORE,
+    DEMO_RENAMES,
+)
+from fixtures.make_diff_cases import FILES as DIFF
+from fixtures.make_drive_plate import INCH_FILE, MM_FILE
+from fixtures.make_match_cases import FILES as MATCH
 
 from diffforge.evaluate import (
     CSV_COLUMNS,
@@ -15,8 +28,10 @@ from diffforge.evaluate import (
     detail_error,
     load_case,
     load_cases,
+    problems,
     render_failures,
     render_summary,
+    run_case,
     score_case,
     summarize,
     write_csv,
@@ -292,3 +307,76 @@ def test_csv_has_one_row_per_case(tmp_path):
     assert list(rows[0]) == CSV_COLUMNS
     assert (rows[0]["passed"], rows[1]["passed"], rows[1]["missed"]) == ("1", "0", "1")
     assert rows[1]["problems"] == "missed: added(nut)"
+
+
+# --- running cases on committed fixtures --------------------------------------
+
+
+def _case_from(folder, a, b, changes, pairs=None):
+    folder.mkdir(parents=True)
+    shutil.copyfile(a, folder / "a.step")
+    shutil.copyfile(b, folder / "b.step")
+    data = {"category": "fixture", "changes": changes}
+    if pairs is not None:
+        data["pairs"] = [list(p) for p in pairs]
+    (folder / "expected.json").write_text(json.dumps(data))
+    return load_case(folder)
+
+
+DIFF_PARTS = ["plate", *BOLT_POSITIONS, "bracket", "spacer", "block"]
+
+
+def test_run_case_scores_the_rotated_bracket_from_its_generator(tmp_path):
+    rotation = {"distance_mm": {"value": 0.0, "tol": 1e-3}, "rotation_deg": {"value": BRACKET_TURN_DEG, "tol": 1e-2}}
+    changes = [{"kind": "moved", "before": "bracket", "after": "bracket", "detail": rotation}]
+    case = _case_from(tmp_path / "rot", DIFF["base"], DIFF["rotated"], changes, [(n, n) for n in DIFF_PARTS])
+    score = run_case(case)
+    assert score.error is None
+    assert score.passed, problems(score)
+    assert score.pairs_correct == len(DIFF_PARTS)
+    assert score.seconds > 0
+
+
+def test_run_case_scores_the_demo_pair_from_its_generator(tmp_path):
+    hole = {
+        "radii_removed": {"value": [DEMO_HOLE_BEFORE / 2], "tol": 1e-6},
+        "radii_added": {"value": [DEMO_HOLE_AFTER / 2], "tol": 1e-6},
+    }
+    move = {"distance_mm": {"value": float(np.linalg.norm(DEMO_BOLT_MOVE)), "tol": 1e-3}}
+    changes = [
+        {"kind": "geometry_changed", "before": "mount_plate", "after": "plate", "detail": hole},
+        {"kind": "moved", "before": "bolt", "after": "bolt_m5", "detail": move},
+        {"kind": "removed", "before": "washer", "after": None},
+        {"kind": "added", "before": None, "after": "nut"},
+    ]
+    changes += [{"kind": "renamed", "before": old, "after": new} for old, new in DEMO_RENAMES.items()]
+    case = _case_from(tmp_path / "demo", DIFF["demo_a"], DIFF["demo_b"], changes, list(DEMO_RENAMES.items()))
+    score = run_case(case)
+    assert score.passed, problems(score)
+
+
+def test_run_case_reports_what_the_diff_found_that_was_not_expected(tmp_path):
+    # Expected list deliberately leaves out the bolt move.
+    changes = [{"kind": "removed", "before": "washer", "after": None}, {"kind": "added", "before": None, "after": "nut"}]
+    score = run_case(_case_from(tmp_path / "demo", DIFF["demo_a"], DIFF["demo_b"], changes))
+    assert not score.passed
+    assert Predicted("moved", "bolt", "bolt_m5", {}) in [dataclasses.replace(p, detail={}) for p in score.spurious]
+
+
+def test_run_case_with_an_inch_reexport_reports_nothing(tmp_path):
+    score = run_case(_case_from(tmp_path / "inch", MM_FILE, INCH_FILE, []))
+    assert score.reported == () and score.passed
+
+
+def test_run_case_refuses_repeated_names_as_an_error_not_a_crash(tmp_path):
+    # match_base has two instances both called "shim".
+    score = run_case(_case_from(tmp_path / "shims", MATCH["base"], MATCH["base"], []))
+    assert score.error is not None and "'shim' is used more than once" in score.error
+    assert not score.passed
+
+
+def test_run_case_records_an_unreadable_file_as_an_error(tmp_path):
+    case = _case_from(tmp_path / "bad", MM_FILE, MM_FILE, [])
+    case.b.write_text("not a step file")
+    score = run_case(case)
+    assert score.error is not None
