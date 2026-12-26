@@ -573,7 +573,10 @@ Evaluation).
   reported and what went wrong, and writes one CSV row per case (default
   `eval.csv`). Failing cases are measurements and do not change the exit
   code. Synthetic cases need a source checkout, since the generator
-  lives with the test fixtures. CI runs `--synthetic 20 --seed 0`.
+  lives with the test fixtures. CI runs `--synthetic 20 --seed 0
+  --fail-under-precision 1 --fail-under-recall 1
+  --max-false-change-rate 0`: the numbers that run achieved after the
+  two fixes the first full run led to (see Evaluation in the README).
 - **Regression gate.** The three limits are opt-in: overall precision
   and recall at least P and R, false-change rate at most F. A run that
   falls short of any exits with 1 and says which on stderr, after the

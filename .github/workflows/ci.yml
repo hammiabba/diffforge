@@ -18,7 +18,9 @@ jobs:
       - name: Run tests
         run: pytest -v
       - name: Evaluate diff on 20 synthetic cases
-        run: PYTHONPATH=src python -m diffforge.cli eval eval_cases --synthetic 20 --seed 0
+        run: >-
+          PYTHONPATH=src python -m diffforge.cli eval eval_cases --synthetic 20 --seed 0
+          --fail-under-precision 1 --fail-under-recall 1 --max-false-change-rate 0
 
   web:
     runs-on: ubuntu-latest
