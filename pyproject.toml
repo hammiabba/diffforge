@@ -13,4 +13,5 @@ diffforge = "diffforge.cli:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # src layout without an editable install: let tests import diffforge directly.
-pythonpath = ["src"]
+# tests itself too, so tests in subfolders (tests/eval) can import fixtures.
+pythonpath = ["src", "tests"]
