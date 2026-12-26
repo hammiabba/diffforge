@@ -305,7 +305,8 @@ These numbers are for CadQuery-generated parts only, written and read by
 OpenCascade. They show how the matcher and diff behave on known changes,
 not how they cope with real exports: cross-kernel numbers come after
 calibration with Fusion and Onshape exports. No threshold was changed
-for or after this run.
+for or after these runs; the one fix that needed a constant added a new
+one (below).
 
 `diffforge eval` scores the diff against cases with known changes. A
 case is a folder with `a.step`, `b.step` and `expected.json`, the changes
@@ -321,7 +322,7 @@ diffforge eval --synthetic 200 --seed 0 --sweep   # into eval_cases/, about 0.14
 diffforge eval path/to/cases                      # score existing case folders
 ```
 
-Full local run, 200 cases, seed 0: 195 passed.
+### Before the fixes: seed 0, 200 cases, 195 passed
 
 | kind | expected | reported | hits | precision | recall |
 |---|---:|---:|---:|---:|---:|
@@ -342,7 +343,7 @@ Full local run, 200 cases, seed 0: 195 passed.
 | largest error in a reported rotation | 2.9e-11 ° |
 
 Every category passed all its cases except `reexport_inch` (7 of 12).
-The confusion table has nothing off the diagonal except 10
+The confusion table had nothing off the diagonal except 10
 `geometry_changed` records where no change was expected.
 
 Move sweep: one part moved by a fixed distance, four trials per
@@ -352,30 +353,74 @@ distance.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | detected | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 3 |
 
-Every move from 1.1e-3 mm to 100 mm was detected, with distance errors
-under 3e-11 mm, and none below 9e-4 mm, as MOVE_TOL_MM = 1e-3 mm says.
-At 1000 mm one trial of four was missed (below).
+### After the fixes: seed 0 again, and seed 1
 
-Failure modes found:
+Seed 1 had never been run before these numbers were taken. It uses the
+same generator and categories with different random parts, distances and
+directions; it includes 2 inch re-exports of the frame and a rail moved
+1000 mm, the cases behind the two failures.
 
-- **Square-section bars change shape on an inch re-export.** All 5
+| measure | seed 0 before | seed 0 after | seed 1 |
+|---|---:|---:|---:|
+| cases passed | 195 of 200 | 200 of 200 | 200 of 200 |
+| records expected / reported / hits | 185 / 195 / 185 | 185 / 185 / 185 | 190 / 190 / 190 |
+| precision, all records | 0.949 | 1.000 | 1.000 |
+| recall, all records | 1.000 | 1.000 | 1.000 |
+| `geometry_changed` precision | 0.714 (25 of 35) | 1.000 (25 of 25) | 1.000 (25 of 25) |
+| matching accuracy | 1.000 (1841 pairs) | 1.000 (1841 pairs) | 1.000 (1834 pairs) |
+| false-change rate | 0.091 (5 of 55) | 0.000 (0 of 55) | 0.000 (0 of 53) |
+| ambiguity rate | 0.000 | 0.000 | 0.000 |
+| sweep trials detected at 1000 mm | 3 of 4 | 4 of 4 | 4 of 4 |
+| smallest move always detected | 1.1e-3 mm, up to 100 mm | 1.1e-3 mm | 1.1e-3 mm |
+| largest move distance error | 6.1e-11 mm | 4.4e-10 mm | 8.8e-11 mm |
+| largest rotation error | 2.9e-11 ° | 2.9e-11 ° | 3.3e-11 ° |
+
+In both runs after the fixes every kind has precision and recall 1.000,
+every category passes all its cases, and the confusion table has nothing
+off the diagonal. The largest seed-0 distance error grew because the
+1000 mm trial that was missed before is now measured.
+
+CI runs the first 20 cases of seed 0 and fails if precision or recall
+drops below 1 or the false-change rate rises above 0, the numbers that
+run achieves now. The gate guards against regressions; it is not a target
+the thresholds were tuned to.
+
+### Failure modes
+
+Fixed:
+
+- **Square-section bars changed shape on an inch re-export.** All 5
   inch re-exports of the frame failed, each with a false
   `geometry_changed` on both 400 x 30 x 30 rails: all 10 unexpected
-  records in the run. A bar with a square section has two equal
+  records in the first run. A bar with a square section has two equal
   principal moments, so its box dimensions depend on an arbitrary axis
   choice within the tied plane (35.57 mm in the mm file, 42.12 mm in the
-  inch file for the same rail). The matcher skips box dimensions for
-  such parts, but the check that decides `geometry_changed` does not.
-  The cross bars (30 x 170 x 30, also square in section) and the round
-  parts were not affected in this run. The plate and rig inch
-  re-exports passed.
-- **A very large move of one of two identical parts is ambiguous.** A
+  inch file for the same rail). The matcher already skipped box
+  dimensions and centroid offset for such parts; the check that decides
+  `geometry_changed` now skips them too. The cross bars (30 x 170 x 30,
+  also square in section) had the same exposure but their axes happened
+  to land the same way in both files; a test covers both.
+- **A very large move of one of two identical parts was ambiguous.** A
   rail moved 1000 mm was reported as two `ambiguous` records instead of
-  a move: the other pairing (the other rail moved about 820 mm, this one
-  200 mm) costs within AMBIGUITY_MARGIN of the right one. This follows
-  the near-tie rule, but against the ground truth it is a miss. 1 of 4
-  trials at 1000 mm; none at 100 mm or less.
+  a move: the other pairing moves the parts about 1019.8 mm in total
+  instead of 1000 mm, but divided by the assembly size that 20 mm
+  difference fell inside AMBIGUITY_MARGIN. Pairings of identical parts
+  are now compared by total displacement in mm against a new constant,
+  AMBIGUITY_DISPLACEMENT_MM = 1e-3 mm, a placeholder set to the move
+  threshold until calibration. Pairings that really are tied (two
+  identical parts turned 90° about their midpoint) are still ambiguous,
+  and so are the swapped near-duplicate shims.
+
+Remaining:
+
 - **Moves under 1e-3 mm are not reported**, by design (MOVE_TOL_MM).
+- **No synthetic case creates a real tie**, so a 0.000 ambiguity rate
+  says the matcher raises no false ties here, not that it finds true
+  ones. Ties are covered by unit tests only, and
+  AMBIGUITY_DISPLACEMENT_MM is not measured by this harness.
+- **Only OCC-to-OCC noise.** Every case is written and read by
+  OpenCascade, so these numbers say nothing about Fusion or Onshape
+  exports, where face splitting and axis noise are expected.
 - **Not a diff failure, but a limit on what can be tested:** CadQuery
   2.8 writes no material for a shape built with a boolean (a hole, a
   cut, a fused bolt head). Material swaps are only generated on parts

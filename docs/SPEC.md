@@ -1282,8 +1282,18 @@ Total: **5 to 6 weeks part-time.**
   modified parts) with numbers, not adjectives.
 - The harness for all of this is Phase 2, part B2. Its synthetic cases
   are CadQuery parts written and read by OCC, so their numbers say
-  nothing about cross-kernel noise; the README keeps the latest full run
-  and the failure modes it found.
+  nothing about cross-kernel noise. The README keeps the first full run
+  (seed 0) as "before", the latest full runs on seed 0 and on a seed not
+  used while fixing (seed 1), and which failure modes were fixed and
+  which remain.
+- Fixes found by the first full run (Dec 26, 2026): `mismatches()` now
+  skips OBB dims and centroid for `inertia_degenerate` parts, as the
+  matcher did (square-section rails changed shape on inch re-export),
+  and identical-instance ambiguity is judged by displacement in mm
+  against the new AMBIGUITY_DISPLACEMENT_MM (one of two rails moved
+  1000 mm was ambiguous). Both are in step 5. No existing threshold was
+  changed; seed 1 was run only after both fixes, as a check that they
+  were not fitted to seed 0.
 - Phase 1 thresholds and fixtures were tuned together: placeholder
   values (MAX_PAIR_COST, AMBIGUITY_MARGIN, the skew bands) were chosen
   while looking at the fixtures, and some fixtures were adjusted until
