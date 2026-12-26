@@ -11,11 +11,14 @@ from eval.make_cases import (
     CATEGORY_NAMES,
     MATERIAL_KEPT,
     SHAPES,
+    SWEEP_MM,
+    SWEEP_TRIALS,
     _cq_location,
     build,
     centroid_local,
     leaf_names,
     plan,
+    sweep_plans,
     world,
     write,
 )
@@ -165,3 +168,17 @@ def test_written_case_loads_and_a_second_write_is_a_cache_hit(tmp_path):
     stamp = (folder / "a.step").stat().st_mtime_ns
     write(p, tmp_path)
     assert (folder / "a.step").stat().st_mtime_ns == stamp
+
+
+def test_sweep_moves_one_part_by_each_distance_in_several_trials():
+    plans = sweep_plans(0)
+    assert len(plans) == len(SWEEP_MM) * SWEEP_TRIALS
+    assert len({p.id for p in plans}) == len(plans)
+    for p in plans:
+        (change,) = p.mutation.changes
+        assert change["detail"]["distance_mm"]["value"] == p.info["sweep_mm"]
+        name = change["before"]
+        moved = _world_centroid(p.mutation.b, p.mutation.b.part(name)) - _world_centroid(p.a, p.a.part(name))
+        assert np.linalg.norm(moved) == pytest.approx(p.info["sweep_mm"], rel=1e-6)
+    assert min(SWEEP_MM) < 1e-3 < max(SWEEP_MM)  # spans the move threshold
+    assert [p.expected() for p in sweep_plans(0)] == [p.expected() for p in plans]

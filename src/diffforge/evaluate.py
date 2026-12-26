@@ -663,3 +663,55 @@ def run_cases(cases: list[Case], progress=None) -> list[CaseScore]:
         if progress is not None:
             progress(i + 1, len(cases), scores[-1])
     return scores
+
+
+# --- move-distance sweep -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SweepRow:
+    distance_mm: float
+    trials: int
+    detected: int  # trials whose move was reported as a move of the right part
+    max_error_mm: float  # largest distance error among detected trials; NaN if none
+
+    @property
+    def reliable(self) -> bool:
+        return self.detected == self.trials
+
+
+def sweep_rows(scores: list[CaseScore]) -> list[SweepRow]:
+    """Detection per move distance, from cases with a `sweep_mm` entry."""
+    groups: dict[float, list[CaseScore]] = {}
+    for s in scores:
+        if "sweep_mm" in s.info:
+            groups.setdefault(float(s.info["sweep_mm"]), []).append(s)
+    rows = []
+    for distance, group in sorted(groups.items()):
+        errors = [d.error for s in group for d in s.details if d.kind == "moved" and d.key == "distance_mm"]
+        detected = sum(1 for s in group if any(e.kind == "moved" for e, _ in s.hits))
+        rows.append(SweepRow(distance, len(group), detected, max(errors) if errors else math.nan))
+    return rows
+
+
+def smallest_reliable_move(rows: list[SweepRow]) -> float | None:
+    """The smallest distance from which every trial, at it and at every larger distance, was detected."""
+    smallest = None
+    for row in reversed(rows):
+        if not row.reliable:
+            break
+        smallest = row.distance_mm
+    return smallest
+
+
+def render_sweep(rows: list[SweepRow]) -> str:
+    lines = [
+        "## Move sweep",
+        "",
+        "| move (mm) | trials | detected | max distance error (mm) |",
+        "|---:|---:|---:|---:|",
+    ]
+    lines += [f"| {r.distance_mm:g} | {r.trials} | {r.detected} | {_num(r.max_error_mm)} |" for r in rows]
+    smallest = smallest_reliable_move(rows)
+    lines += ["", "Smallest move detected in every trial, at it and above: " + ("none" if smallest is None else f"{smallest:g} mm")]
+    return "\n".join(lines) + "\n"

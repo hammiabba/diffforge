@@ -31,9 +31,12 @@ from diffforge.evaluate import (
     problems,
     render_failures,
     render_summary,
+    render_sweep,
     run_case,
     score_case,
+    smallest_reliable_move,
     summarize,
+    sweep_rows,
     write_csv,
 )
 
@@ -380,3 +383,35 @@ def test_run_case_records_an_unreadable_file_as_an_error(tmp_path):
     case.b.write_text("not a step file")
     score = run_case(case)
     assert score.error is not None
+
+
+# --- move sweep ---------------------------------------------------------------
+
+
+def _sweep_score(distance, detected, error=0.0):
+    move = Expected("moved", "bolt_1", "bolt_1", {"distance_mm": Check(distance, 1e-6)})
+    reported = [_reported(move, distance_mm=distance + error)] if detected else []
+    return dataclasses.replace(score_case("s", "sweep", [move], reported), info={"sweep_mm": distance})
+
+
+def test_sweep_counts_detections_per_distance_and_finds_the_smallest_reliable_one():
+    scores = [
+        _sweep_score(1e-4, False),
+        _sweep_score(1e-4, False),
+        _sweep_score(2e-3, True),
+        _sweep_score(2e-3, False),  # one miss: not reliable here
+        _sweep_score(1e-2, True, error=3e-7),
+        _sweep_score(1e-2, True),
+        _sweep_score(1.0, True),
+        score_case("not a sweep case", "move", [], []),
+    ]
+    rows = sweep_rows(scores)
+    assert [(r.distance_mm, r.trials, r.detected) for r in rows] == [(1e-4, 2, 0), (2e-3, 2, 1), (1e-2, 2, 2), (1.0, 1, 1)]
+    assert rows[2].max_error_mm == pytest.approx(3e-7)
+    assert math.isnan(rows[0].max_error_mm)
+    assert smallest_reliable_move(rows) == 1e-2
+    assert "Smallest move detected in every trial, at it and above: 0.01 mm" in render_sweep(rows)
+
+
+def test_sweep_with_a_miss_at_the_largest_distance_has_no_reliable_move():
+    assert smallest_reliable_move(sweep_rows([_sweep_score(1e-2, True), _sweep_score(1.0, False)])) is None

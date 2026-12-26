@@ -1,7 +1,7 @@
 """Generate synthetic evaluation cases: known mutations of a few base assemblies.
 
 Run from the repo root:
-    PYTHONPATH=tests .venv/bin/python -m eval.make_cases <out_dir> [--n 200] [--seed 0]
+    PYTHONPATH=tests .venv/bin/python -m eval.make_cases <out_dir> [--n 200] [--seed 0] [--sweep]
 
 Each case is a folder with a.step, b.step and expected.json (the format
 is in diffforge.evaluate). The expected changes come from the mutation
@@ -579,6 +579,26 @@ def plan(index: int, seed: int) -> Plan:
     return _checked(Plan(f"s{seed}-{index:03d}-{category}", category, base, a, mutation, {"seed": seed, "index": index}))
 
 
+# Move distances for the detection sweep, mm: from far below the move
+# threshold to far above it.
+SWEEP_MM = (1e-5, 1e-4, 3e-4, 6e-4, 9e-4, 1.1e-3, 1.5e-3, 3e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0, 1000.0)
+SWEEP_TRIALS = 4
+
+
+def sweep_plans(seed: int, distances=SWEEP_MM, trials: int = SWEEP_TRIALS) -> list[Plan]:
+    """One part moved by each distance, `trials` times with other bases, parts and directions."""
+    plans = []
+    for i, distance in enumerate(distances):
+        for t in range(trials):
+            rng = np.random.default_rng([seed, 1_000_000 + i, t])
+            base = _pick(rng, BASES)
+            a = BASES[base]()
+            mutation = _move_by(a, rng, distance, "sweep")
+            info = {"seed": seed, "sweep_mm": distance, "trial": t}
+            plans.append(_checked(Plan(f"s{seed}-sweep-{i:02d}-{t}", "sweep", base, a, mutation, info)))
+    return plans
+
+
 def _checked(p: Plan) -> Plan:
     check_names(p.a)
     check_names(p.mutation.b)
@@ -603,13 +623,18 @@ def generate(folder: str | Path, n: int, seed: int = 0) -> list[Path]:
     return [write(plan(k, seed), Path(folder)) for k in range(n)]
 
 
+def generate_sweep(folder: str | Path, seed: int = 0) -> list[Path]:
+    return [write(p, Path(folder)) for p in sweep_plans(seed)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out", help="folder to write case folders into")
     parser.add_argument("--n", type=int, default=200, help="number of cases (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--sweep", action="store_true", help="write the move-distance sweep instead")
     args = parser.parse_args()
-    folders = generate(args.out, args.n, args.seed)
+    folders = generate_sweep(args.out, args.seed) if args.sweep else generate(args.out, args.n, args.seed)
     print(f"{len(folders)} cases in {args.out}")
 
 
