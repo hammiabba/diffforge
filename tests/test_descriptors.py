@@ -131,6 +131,25 @@ def test_unknown_handedness_is_not_a_mismatch(parts):
     assert mismatches(known, unknown) == []
 
 
+def test_box_and_centroid_are_not_compared_for_degenerate_inertia():
+    # A square bar's box depends on where the axes land in its tied plane:
+    # 35.57 mm across in one export, 42.12 mm in another.
+    bar = describe_shape(cq.Workplane().box(400, 30, 30).val().wrapped)
+    assert bar.inertia_degenerate
+    turned = Descriptors(**{**bar.__dict__, "obb_dims": (400.0, 42.12, 42.12), "centroid": (0.0, 1.0, -1.0)})
+    assert mismatches(bar, turned) == []
+    assert mismatches(turned, bar) == []
+
+
+def test_box_and_centroid_are_compared_when_inertia_is_not_degenerate(parts):
+    d = parts["l_bracket"]
+    assert not d.inertia_degenerate
+    wider = Descriptors(**{**d.__dict__, "obb_dims": tuple(v * 1.01 for v in d.obb_dims)})
+    shifted = Descriptors(**{**d.__dict__, "centroid": tuple(v + 0.5 for v in d.centroid)})
+    assert mismatches(d, wider) == ["obb_dims"]
+    assert mismatches(d, shifted) == ["centroid"]
+
+
 def test_inch_export_matches_mm_export_per_part():
     mm, inch = load_assembly(MM_FILE), load_assembly(INCH_FILE)
     for a, b in zip(mm.leaves(), inch.leaves()):

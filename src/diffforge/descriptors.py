@@ -100,6 +100,19 @@ GEOMETRY_FIELDS = [
     "cylinder_radii",
 ]
 
+# Fields that depend on the choice of axes within a tied eigenvalue plane.
+# When either part is inertia_degenerate that choice is arbitrary (a square
+# bar's box can be measured across its diagonal in one export and across
+# its flats in another), so these fields are not compared.
+AXIS_DEPENDENT_FIELDS = ("obb_dims", "centroid")
+
+
+def compared_fields(a: Descriptors, b: Descriptors) -> list[str]:
+    """GEOMETRY_FIELDS that are meaningful to compare between a and b."""
+    if a.inertia_degenerate or b.inertia_degenerate:
+        return [name for name in GEOMETRY_FIELDS if name not in AXIS_DEPENDENT_FIELDS]
+    return list(GEOMETRY_FIELDS)
+
 
 def describe(instance: Instance) -> Descriptors:
     return describe_shape(instance.shape)
@@ -207,9 +220,13 @@ def _describe(shape: TopoDS_Shape, frame: Frame) -> Descriptors:
 
 
 def mismatches(a: Descriptors, b: Descriptors, rel_tol: float = REL_TOL, abs_tol: float = ABS_TOL) -> list[str]:
-    """Names of geometry descriptors that differ beyond tolerance."""
+    """Names of geometry descriptors that differ beyond tolerance.
+
+    OBB dims and centroid offset are skipped when either part is
+    inertia_degenerate, the same rule the matcher's descriptor_cost uses.
+    """
     out = []
-    for name in GEOMETRY_FIELDS:
+    for name in compared_fields(a, b):
         x, y = getattr(a, name), getattr(b, name)
         if name == "handedness":
             # Unknown handedness is not evidence of a change.

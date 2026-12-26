@@ -248,7 +248,12 @@ step ends with something runnable and a test.
        moves that rest on that assumption.
      - geometry_changed: the descriptors differ beyond the
        `mismatches()` tolerance on any field other than face and edge
-       counts, which never decide "changed" on their own.
+       counts, which never decide "changed" on their own. Like the
+       matcher, `mismatches()` skips OBB dims and centroid offset when
+       either part is `inertia_degenerate` (found by the evaluation: a
+       square-section rail's box measured 35.57 mm across in the mm file
+       and 42.12 mm in the inch file). The PartRecord tolerance reuse
+       of step 4 uses the same comparison.
      - renamed: names differ and both are meaningful (not empty, not
        purely numeric).
      - material_changed: the material name or whether a density is

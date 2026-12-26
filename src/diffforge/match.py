@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from diffforge.descriptors import ABS_TOL, REL_TOL, Descriptors, unique_radii
+from diffforge.descriptors import ABS_TOL, AXIS_DEPENDENT_FIELDS, REL_TOL, Descriptors, compared_fields, unique_radii
 from diffforge.model import AssemblyNode
 from diffforge.store import Repo
 
@@ -283,13 +283,13 @@ def node_leaves(repo: Repo, nodes: Sequence[AssemblyNode]) -> list[Leaf]:
 
 def descriptor_cost(a: Descriptors, b: Descriptors) -> float:
     """Shape difference in [0, 1], plus MIRROR_COST for a known mirror pair."""
-    degenerate = a.inertia_degenerate or b.inertia_degenerate
+    skipped = set(AXIS_DEPENDENT_FIELDS) - set(compared_fields(a, b))
     size = max(max(a.obb_dims), max(b.obb_dims))
     total = weights = 0.0
     for name, weight in FIELD_WEIGHTS.items():
         x, y = getattr(a, name), getattr(b, name)
-        if name in ("obb_dims", "centroid") and degenerate:
-            continue  # these depend on an arbitrary axis choice
+        if name in skipped:
+            continue  # depends on an arbitrary axis choice (inertia_degenerate)
         if name == "cylinder_radii":
             term = _radii_distance(x, y)
         elif name in ("face_count", "edge_count"):

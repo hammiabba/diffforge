@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
-from fixtures.make_drive_plate import INCH_FILE, MM_FILE
+from eval.make_cases import BASES, build
+from fixtures.make_drive_plate import INCH_FILE, MM_FILE, export
 from fixtures.make_diff_cases import (
     BLOCK_MOVE,
     BLOCK_RESHAPED,
@@ -61,6 +62,24 @@ def test_commit_against_itself_has_no_changes(repo):
 
 def test_mm_against_inch_export_has_no_changes(repo):
     assert _diff(repo, MM_FILE, INCH_FILE) == []
+
+
+def test_square_bars_in_an_inch_export_have_no_geometry_changes(repo, tmp_path):
+    # The 400 x 30 x 30 rails and 30 x 170 x 30 cross bars of the eval
+    # frame have two tied moments, so their boxes depend on an arbitrary
+    # axis choice and differ between the mm and inch files.
+    frame = BASES["frame"]()
+    export(build(frame), tmp_path / "frame_mm.step", "MM")
+    export(build(frame), tmp_path / "frame_inch.step", "INCH")
+    bars = {"rail_1", "rail_2", "cross_1", "cross_2"}
+    for path in (tmp_path / "frame_mm.step", tmp_path / "frame_inch.step"):
+        for leaf in load_assembly(path).leaves():
+            if leaf.name in bars:
+                assert describe(leaf).inertia_degenerate, leaf.name
+
+    records = _diff(repo, tmp_path / "frame_mm.step", tmp_path / "frame_inch.step")
+    assert [r for r in records if r.kind == "geometry_changed"] == []
+    assert records == []
 
 
 def test_deleted_and_unrelated_added_part(repo):
