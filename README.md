@@ -40,7 +40,8 @@ two branches' matchings, conflict resolution with `--take` and
 `--take-part`, and an interference warning after a merge. Phase 2 part
 C1 adds a read-only HTTP API for a viewer (`diffforge serve`), and part
 C2 the viewer itself: a history graph, a 3D diff and the changelog in
-the browser.
+the browser. An evaluation harness scores the diff against
+synthetic cases with known changes (see Evaluation below).
 
 ## Install
 
@@ -70,6 +71,7 @@ diffforge merge <branch>                # merge a branch into the current one
 diffforge merge <branch> --take theirs  # ... resolving every conflict one way
 diffforge merge <branch> --take-part bracket=ours  # ... or per part
 diffforge calibrate <dir> [--csv path]  # descriptor noise across exports
+diffforge eval [cases_dir] [--synthetic N] [--seed S] [--sweep]  # score the diff on known changes
 diffforge serve [--port 8000]           # viewer and read-only API on 127.0.0.1
 ```
 
@@ -296,6 +298,88 @@ $ diffforge merge bolts
 [c41d07e95a18] Merge bolts into main
 warning: bolt_3 and bracket interfere: they share 269.4 mm³ in the merge but overlapped on neither branch
 ```
+
+## Evaluation (synthetic data)
+
+These numbers are for CadQuery-generated parts only, written and read by
+OpenCascade. They show how the matcher and diff behave on known changes,
+not how they cope with real exports: cross-kernel numbers come after
+calibration with Fusion and Onshape exports. No threshold was changed
+for or after this run.
+
+`diffforge eval` scores the diff against cases with known changes. A
+case is a folder with `a.step`, `b.step` and `expected.json`, the changes
+that turn a into b. `tests/eval/make_cases.py` generates them, seeded,
+from three base assemblies (a plate with a bolt pattern, a rig with a
+turned subassembly, a 400 mm frame with 1 mm washers), applying one known
+mutation per case and writing the expected changes from the mutation
+itself, never from running the diff. The case format, scoring rules and
+categories are in `docs/SPEC.md` (Phase 2, part B2).
+
+```bash
+diffforge eval --synthetic 200 --seed 0 --sweep   # into eval_cases/, about 0.14 s a case
+diffforge eval path/to/cases                      # score existing case folders
+```
+
+Full local run, 200 cases, seed 0: 195 passed.
+
+| kind | expected | reported | hits | precision | recall |
+|---|---:|---:|---:|---:|---:|
+| added | 25 | 25 | 25 | 1.000 | 1.000 |
+| removed | 25 | 25 | 25 | 1.000 | 1.000 |
+| moved | 63 | 63 | 63 | 1.000 | 1.000 |
+| geometry_changed | 25 | 35 | 25 | 0.714 | 1.000 |
+| renamed | 34 | 34 | 34 | 1.000 | 1.000 |
+| material_changed | 13 | 13 | 13 | 1.000 | 1.000 |
+| **all** | 185 | 195 | 185 | 0.949 | 1.000 |
+
+| measure | value |
+|---|---|
+| matching accuracy | 1.000 (1841 of 1841 pairs right, 0 wrong pairs) |
+| false-change rate, zero-change cases | 0.091 (5 of 55) |
+| ambiguity rate, cases with an ambiguous record | 0.000 (0 of 200) |
+| largest error in a reported move distance | 6.1e-11 mm |
+| largest error in a reported rotation | 2.9e-11 ° |
+
+Every category passed all its cases except `reexport_inch` (7 of 12).
+The confusion table has nothing off the diagonal except 10
+`geometry_changed` records where no change was expected.
+
+Move sweep: one part moved by a fixed distance, four trials per
+distance.
+
+| move (mm) | 1e-5 | 1e-4 | 3e-4 | 6e-4 | 9e-4 | 1.1e-3 | 1.5e-3 | 3e-3 | 0.01 | 0.1 | 1 | 10 | 100 | 1000 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| detected | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 3 |
+
+Every move from 1.1e-3 mm to 100 mm was detected, with distance errors
+under 3e-11 mm, and none below 9e-4 mm, as MOVE_TOL_MM = 1e-3 mm says.
+At 1000 mm one trial of four was missed (below).
+
+Failure modes found:
+
+- **Square-section bars change shape on an inch re-export.** All 5
+  inch re-exports of the frame failed, each with a false
+  `geometry_changed` on both 400 x 30 x 30 rails: all 10 unexpected
+  records in the run. A bar with a square section has two equal
+  principal moments, so its box dimensions depend on an arbitrary axis
+  choice within the tied plane (35.57 mm in the mm file, 42.12 mm in the
+  inch file for the same rail). The matcher skips box dimensions for
+  such parts, but the check that decides `geometry_changed` does not.
+  The cross bars (30 x 170 x 30, also square in section) and the round
+  parts were not affected in this run. The plate and rig inch
+  re-exports passed.
+- **A very large move of one of two identical parts is ambiguous.** A
+  rail moved 1000 mm was reported as two `ambiguous` records instead of
+  a move: the other pairing (the other rail moved about 820 mm, this one
+  200 mm) costs within AMBIGUITY_MARGIN of the right one. This follows
+  the near-tie rule, but against the ground truth it is a miss. 1 of 4
+  trials at 1000 mm; none at 100 mm or less.
+- **Moves under 1e-3 mm are not reported**, by design (MOVE_TOL_MM).
+- **Not a diff failure, but a limit on what can be tested:** CadQuery
+  2.8 writes no material for a shape built with a boolean (a hole, a
+  cut, a fused bolt head). Material swaps are only generated on parts
+  whose material reaches the file.
 
 ## Limitations
 
