@@ -32,6 +32,7 @@ the evaluation set would make the numbers meaningless (see the spec).
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 from dataclasses import dataclass, field
@@ -306,3 +307,285 @@ def detail_error(expected, reported) -> float:
     if isinstance(reported, list | tuple):
         return math.inf
     return abs(float(reported) - float(expected))
+
+
+# --- summary over many cases ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class KindScore:
+    kind: str  # a change kind, or "all"
+    expected: int
+    reported: int
+    hits: int
+
+    @property
+    def precision(self) -> float:
+        return _ratio(self.hits, self.reported)
+
+    @property
+    def recall(self) -> float:
+        return _ratio(self.hits, self.expected)
+
+
+@dataclass(frozen=True)
+class DetailStats:
+    kind: str
+    key: str
+    n: int
+    mean_error: float  # over the values that could be compared
+    max_error: float
+    outside_tol: int
+
+
+@dataclass(frozen=True)
+class Summary:
+    cases: int
+    passed: int
+    errors: int  # cases that could not be run
+    kinds: tuple[KindScore, ...]
+    overall: KindScore
+    pairs_truth: int
+    pairs_correct: int
+    pairs_wrong: int
+    zero_change_cases: int
+    false_change_cases: int  # zero-change cases with any record reported
+    ambiguous_cases: int  # cases with an ambiguous record
+    confusion: dict[tuple[str, str], int]
+    details: tuple[DetailStats, ...]
+    categories: tuple[tuple[str, int, int], ...]  # (category, cases, passed)
+
+    @property
+    def matching_accuracy(self) -> float:
+        return _ratio(self.pairs_correct, self.pairs_truth)
+
+    @property
+    def false_change_rate(self) -> float:
+        return _ratio(self.false_change_cases, self.zero_change_cases)
+
+    @property
+    def ambiguity_rate(self) -> float:
+        return _ratio(self.ambiguous_cases, self.cases - self.errors)
+
+
+def summarize(scores: list[CaseScore]) -> Summary:
+    run = [s for s in scores if s.error is None]
+    kinds = []
+    for kind in KINDS:
+        expected = sum(1 for s in run for e in s.expected if e.kind == kind)
+        reported = sum(1 for s in run for p in s.reported if p.kind == kind)
+        hits = sum(1 for s in run for e, _ in s.hits if e.kind == kind)
+        if expected or reported:
+            kinds.append(KindScore(kind, expected, reported, hits))
+    overall = KindScore(
+        "all",
+        sum(k.expected for k in kinds),
+        sum(k.reported for k in kinds),
+        sum(k.hits for k in kinds),
+    )
+    confusion: dict[tuple[str, str], int] = {}
+    for s in run:
+        for cell in s.confusion:
+            confusion[cell] = confusion.get(cell, 0) + 1
+    measured = [s for s in run if s.pairs_truth is not None]
+    zero = [s for s in run if not s.expected]
+    categories = {}
+    for s in scores:
+        cases, passed = categories.get(s.category, (0, 0))
+        categories[s.category] = (cases + 1, passed + s.passed)
+    return Summary(
+        cases=len(scores),
+        passed=sum(s.passed for s in scores),
+        errors=len(scores) - len(run),
+        kinds=tuple(kinds),
+        overall=overall,
+        pairs_truth=sum(s.pairs_truth for s in measured),
+        pairs_correct=sum(s.pairs_correct for s in measured),
+        pairs_wrong=sum(len(s.pairs_wrong) for s in measured),
+        zero_change_cases=len(zero),
+        false_change_cases=sum(1 for s in zero if s.reported),
+        ambiguous_cases=sum(1 for s in run if s.ambiguous),
+        confusion=confusion,
+        details=_detail_stats([d for s in run for d in s.details]),
+        categories=tuple((c, n, p) for c, (n, p) in sorted(categories.items())),
+    )
+
+
+def _detail_stats(results: list[DetailResult]) -> tuple[DetailStats, ...]:
+    groups: dict[tuple[str, str], list[DetailResult]] = {}
+    for d in results:
+        groups.setdefault((d.kind, d.key), []).append(d)
+    out = []
+    for (kind, key), group in sorted(groups.items()):
+        finite = [d.error for d in group if math.isfinite(d.error)]
+        mean = sum(finite) / len(finite) if finite else math.nan
+        largest = max(d.error for d in group)
+        out.append(DetailStats(kind, key, len(group), mean, largest, sum(1 for d in group if not d.ok)))
+    return tuple(out)
+
+
+def _ratio(n: int, d: int) -> float:
+    return n / d if d else math.nan
+
+
+# --- output -------------------------------------------------------------------
+
+
+def render_summary(summary: Summary) -> str:
+    s = summary
+    lines = [f"## Evaluation: {s.cases} cases, {s.passed} passed", ""]
+    if s.errors:
+        lines += [f"{s.errors} cases could not be run (listed below).", ""]
+    lines += ["| kind | expected | reported | hits | precision | recall |", "|---|---:|---:|---:|---:|---:|"]
+    for k in (*s.kinds, s.overall):
+        name = "**all**" if k.kind == "all" else k.kind
+        lines.append(f"| {name} | {k.expected} | {k.reported} | {k.hits} | {_num(k.precision)} | {_num(k.recall)} |")
+    lines += [
+        "",
+        "| measure | value |",
+        "|---|---|",
+        f"| matching accuracy | {_num(s.matching_accuracy)} ({s.pairs_correct} of {s.pairs_truth} pairs right, "
+        f"{s.pairs_wrong} wrong pairs) |",
+        f"| false-change rate, zero-change cases | {_num(s.false_change_rate)} "
+        f"({s.false_change_cases} of {s.zero_change_cases}) |",
+        f"| ambiguity rate, cases with an ambiguous record | {_num(s.ambiguity_rate)} "
+        f"({s.ambiguous_cases} of {s.cases - s.errors}) |",
+        "",
+        "| category | cases | passed |",
+        "|---|---:|---:|",
+    ]
+    lines += [f"| {c or '(none)'} | {n} | {p} |" for c, n, p in s.categories]
+    lines += ["", *_render_confusion(s.confusion)]
+    if s.details:
+        lines += [
+            "",
+            "| detail | checked | mean error | max error | outside tolerance |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        for d in s.details:
+            lines.append(f"| {d.kind}.{d.key} | {d.n} | {_num(d.mean_error)} | {_num(d.max_error)} | {d.outside_tol} |")
+    return "\n".join(lines) + "\n"
+
+
+def _render_confusion(confusion: dict[tuple[str, str], int]) -> list[str]:
+    """Expected kind (rows) against reported kind (columns); `none` is no record."""
+    used = {k for cell in confusion for k in cell}
+    order = [k for k in KINDS if k in used] + [NONE]
+    rows = [k for k in order if any(e == k for e, _ in confusion)]
+    columns = [k for k in order if any(r == k for _, r in confusion)]
+    lines = [
+        "Confusion: expected kind (rows) against reported kind (columns); none = no record.",
+        "",
+        "| expected \\ reported | " + " | ".join(columns) + " |",
+        "|---|" + "---:|" * len(columns),
+    ]
+    for e in rows:
+        lines.append(f"| {e} | " + " | ".join(str(confusion.get((e, r), "")) for r in columns) + " |")
+    return lines
+
+
+def render_failures(scores: list[CaseScore]) -> str:
+    """Every failing case with what was expected and what was reported."""
+    failing = [s for s in scores if not s.passed]
+    if not failing:
+        return "No failing cases.\n"
+    lines = [f"## Failing cases ({len(failing)})", ""]
+    for s in failing:
+        lines.append(f"- {s.case_id} ({s.category})")
+        if s.error is not None:
+            lines.append(f"  - could not run: {s.error}")
+            continue
+        lines.append(f"  - expected: {_labels(s.expected)}")
+        lines.append(f"  - reported: {_labels(s.reported)}")
+        lines += [f"  - {problem}" for problem in problems(s)]
+    return "\n".join(lines) + "\n"
+
+
+def problems(score: CaseScore) -> list[str]:
+    out = []
+    if score.missed:
+        out.append(f"missed: {_labels(score.missed)}")
+    if score.spurious:
+        out.append(f"not expected: {_labels(score.spurious)}")
+    for d in score.details:
+        if not d.ok:
+            out.append(f"{d.kind}.{d.key} of {d.part}: expected {_value(d.expected)}, reported {_value(d.reported)}")
+    if score.pairs_wrong:
+        out.append("wrongly paired: " + ", ".join(f"{a} -> {b}" for a, b in score.pairs_wrong))
+    if score.pairs_missed:
+        out.append("not paired (as trusted): " + ", ".join(f"{a} -> {b}" for a, b in score.pairs_missed))
+    return out
+
+
+CSV_COLUMNS = [
+    "case_id",
+    "category",
+    "passed",
+    "expected",
+    "reported",
+    "hits",
+    "missed",
+    "spurious",
+    "detail_failures",
+    "pairs_truth",
+    "pairs_correct",
+    "pairs_wrong",
+    "ambiguous",
+    "seconds",
+    "error",
+    "expected_changes",
+    "reported_changes",
+    "problems",
+]
+
+
+def write_csv(scores: list[CaseScore], path: str | Path) -> None:
+    """One row per case."""
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(CSV_COLUMNS)
+        for s in scores:
+            writer.writerow(
+                [
+                    s.case_id,
+                    s.category,
+                    int(s.passed),
+                    len(s.expected),
+                    len(s.reported),
+                    len(s.hits),
+                    len(s.missed),
+                    len(s.spurious),
+                    sum(1 for d in s.details if not d.ok),
+                    "" if s.pairs_truth is None else s.pairs_truth,
+                    "" if s.pairs_correct is None else s.pairs_correct,
+                    len(s.pairs_wrong),
+                    s.ambiguous,
+                    f"{s.seconds:.3f}",
+                    s.error or "",
+                    _labels(s.expected),
+                    _labels(s.reported),
+                    "; ".join(problems(s)),
+                ]
+            )
+
+
+def _labels(records) -> str:
+    return ", ".join(r.label for r in records) if records else "(none)"
+
+
+def _value(value) -> str:
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_value(v) for v in value) + "]"
+    return repr(value) if isinstance(value, str) else str(value)
+
+
+def _num(value: float) -> str:
+    if math.isnan(value):
+        return "n/a"
+    if math.isinf(value):
+        return "inf"
+    if value == 0 or 1e-3 <= abs(value) < 1e4:
+        return f"{value:.3f}"
+    return f"{value:.2e}"

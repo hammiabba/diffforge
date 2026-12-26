@@ -1,11 +1,26 @@
 """Evaluation harness: case format and scorer."""
 
+import csv
+import dataclasses
 import json
 import math
 
 import pytest
 
-from diffforge.evaluate import Check, Expected, Predicted, detail_error, load_case, load_cases, score_case
+from diffforge.evaluate import (
+    CSV_COLUMNS,
+    Check,
+    Expected,
+    Predicted,
+    detail_error,
+    load_case,
+    load_cases,
+    render_failures,
+    render_summary,
+    score_case,
+    summarize,
+    write_csv,
+)
 
 
 def _write_case(folder, data):
@@ -165,3 +180,115 @@ def test_pairs_are_not_measured_without_ground_truth():
     score = score_case("c", "reexport", [], [], None, [("plate", "plate")])
     assert score.pairs_truth is None and score.pairs_correct is None
     assert score.passed
+
+
+# --- summary over many cases ------------------------------------------------
+
+
+def _kind(summary, kind):
+    return next(k for k in (*summary.kinds, summary.overall) if k.kind == kind)
+
+
+def test_perfect_prediction_gives_precision_and_recall_of_one():
+    scores = [
+        score_case("c1", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)]),
+        score_case("c2", "add", [ADD], [_reported(ADD)]),
+    ]
+    summary = summarize(scores)
+    assert summary.overall.precision == 1.0 and summary.overall.recall == 1.0
+    assert _kind(summary, "moved").precision == 1.0 and _kind(summary, "added").recall == 1.0
+    assert summary.passed == 2
+
+
+def test_extra_record_lowers_precision_only():
+    extra = Predicted("moved", "plate", "plate", {"distance_mm": 2.0})
+    summary = summarize([score_case("c", "move", [MOVE], [_reported(MOVE, distance_mm=5.0), extra])])
+    moved = _kind(summary, "moved")
+    assert moved.precision == 0.5 and moved.recall == 1.0
+    assert summary.overall.precision == 0.5 and summary.overall.recall == 1.0
+
+
+def test_missing_record_lowers_recall_only():
+    summary = summarize([score_case("c", "move", [MOVE, ADD], [_reported(MOVE, distance_mm=5.0)])])
+    assert _kind(summary, "added").recall == 0.0
+    assert _kind(summary, "moved").recall == 1.0
+    assert summary.overall.precision == 1.0 and summary.overall.recall == 0.5
+
+
+def test_wrong_kind_shows_in_the_confusion_table():
+    summary = summarize([score_case("c", "move", [MOVE], [Predicted("geometry_changed", "bracket", "bracket")])])
+    assert summary.confusion == {("moved", "geometry_changed"): 1}
+    table = render_summary(summary)
+    assert "| expected \\ reported | geometry_changed |" in table
+    assert "| moved | 1 |" in table
+
+
+def test_false_change_rate_counts_zero_change_cases_with_any_record():
+    scores = [
+        score_case("quiet", "reexport", [], []),
+        score_case("noisy", "reexport", [], [Predicted("moved", "plate", "plate", {"distance_mm": 0.01})]),
+        score_case("move", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)]),
+    ]
+    summary = summarize(scores)
+    assert (summary.zero_change_cases, summary.false_change_cases) == (2, 1)
+    assert summary.false_change_rate == 0.5
+
+
+def test_ambiguity_rate_counts_cases_with_an_ambiguous_record():
+    tie = Predicted("ambiguous", "bolt_1", "bolt_2")
+    summary = summarize([score_case("a", "x", [], [tie]), score_case("b", "x", [], [])])
+    assert summary.ambiguity_rate == 0.5
+
+
+def test_matching_accuracy_is_right_pairs_over_true_pairs():
+    truth = (("plate", "plate"), ("bolt_1", "bolt_1"))
+    scores = [
+        score_case("a", "x", [], [], truth, truth),
+        score_case("b", "x", [], [], truth, [("plate", "plate")]),
+        score_case("c", "x", [], [], None, []),  # not measured
+    ]
+    summary = summarize(scores)
+    assert (summary.pairs_correct, summary.pairs_truth) == (3, 4)
+    assert summary.matching_accuracy == 0.75
+
+
+def test_detail_error_is_summarized_per_kind_and_key():
+    scores = [
+        score_case("a", "move", [MOVE], [_reported(MOVE, distance_mm=5.0004)]),
+        score_case("b", "move", [MOVE], [_reported(MOVE, distance_mm=5.1)]),
+    ]
+    (stats,) = summarize(scores).details
+    assert (stats.kind, stats.key, stats.n, stats.outside_tol) == ("moved", "distance_mm", 2, 1)
+    assert stats.mean_error == pytest.approx(0.0502)
+    assert stats.max_error == pytest.approx(0.1)
+
+
+def test_a_case_that_could_not_run_is_counted_but_not_scored():
+    broken = dataclasses.replace(score_case("x", "move", [MOVE], []), error="no such file")
+    summary = summarize([broken, score_case("ok", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)])])
+    assert (summary.cases, summary.errors, summary.passed) == (2, 1, 1)
+    assert summary.overall.recall == 1.0
+    assert "could not run: no such file" in render_failures([broken])
+
+
+def test_failures_list_expected_reported_and_what_went_wrong():
+    score = score_case("c7", "move", [MOVE], [Predicted("geometry_changed", "bracket", "bracket")])
+    text = render_failures([score, score_case("ok", "x", [], [])])
+    assert "- c7 (move)" in text and "ok" not in text
+    assert "expected: moved(bracket)" in text
+    assert "reported: geometry_changed(bracket)" in text
+    assert "missed: moved(bracket)" in text
+
+
+def test_csv_has_one_row_per_case(tmp_path):
+    scores = [
+        score_case("a", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)]),
+        score_case("b", "add", [ADD], []),
+    ]
+    path = tmp_path / "eval.csv"
+    write_csv(scores, path)
+    rows = list(csv.DictReader(path.open()))
+    assert [r["case_id"] for r in rows] == ["a", "b"]
+    assert list(rows[0]) == CSV_COLUMNS
+    assert (rows[0]["passed"], rows[1]["passed"], rows[1]["missed"]) == ("1", "0", "1")
+    assert rows[1]["problems"] == "missed: added(nut)"
