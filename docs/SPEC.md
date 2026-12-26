@@ -566,13 +566,21 @@ Evaluation).
   last, and a case whose `expected.json` already matches is not
   rewritten.
 - **CLI.** `diffforge eval [cases_dir] [--synthetic N] [--seed S]
-  [--sweep] [--csv path]`. Without `--synthetic` it scores every case
-  folder in `cases_dir`. It prints a markdown summary, every failing
-  case with what was expected, what was reported and what went wrong,
-  and writes one CSV row per case (default `eval.csv`). Failing cases
-  are measurements and do not change the exit code. Synthetic cases need
-  a source checkout, since the generator lives with the test fixtures.
-  CI runs `--synthetic 20 --seed 0`.
+  [--sweep] [--csv path] [--fail-under-precision P]
+  [--fail-under-recall R] [--max-false-change-rate F]`. Without
+  `--synthetic` it scores every case folder in `cases_dir`. It prints a
+  markdown summary, every failing case with what was expected, what was
+  reported and what went wrong, and writes one CSV row per case (default
+  `eval.csv`). Failing cases are measurements and do not change the exit
+  code. Synthetic cases need a source checkout, since the generator
+  lives with the test fixtures. CI runs `--synthetic 20 --seed 0`.
+- **Regression gate.** The three limits are opt-in: overall precision
+  and recall at least P and R, false-change rate at most F. A run that
+  falls short of any exits with 1 and says which on stderr, after the
+  full report. A measure that could not be computed fails a limit set on
+  it, and so does any case that could not run. The limits are the
+  numbers a known-good run achieved, so the gate catches regressions; it
+  is not a target, and the thresholds are never tuned to meet it.
 
 ## Phase 3, part A: three-way merge
 

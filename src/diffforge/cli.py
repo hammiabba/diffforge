@@ -11,9 +11,12 @@ diffforge calibrate <dir> [--csv path] needs no repository: it measures
 descriptor noise in a folder of <part>-<source>.step files (D5).
 
 diffforge eval [cases_dir] [--synthetic N] [--seed S] [--sweep] [--csv path]
+[--fail-under-precision P] [--fail-under-recall R] [--max-false-change-rate F]
 needs no repository either: it scores diff() on case folders (a.step,
 b.step, expected.json), generating synthetic ones first if asked. It
-measures only, so failing cases do not change the exit code.
+measures only, so failing cases do not change the exit code; the --fail-*
+and --max-* limits are an opt-in regression gate that exits with 1 when
+the run falls short of them.
 """
 
 from __future__ import annotations
@@ -85,6 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     scoring.add_argument("--seed", type=int, default=0, help="seed for synthetic cases (default: %(default)s)")
     scoring.add_argument("--sweep", action="store_true", help="also run the move-distance sweep")
     scoring.add_argument("--csv", default="eval.csv", help="where to write one row per case (default: %(default)s)")
+    scoring.add_argument("--fail-under-precision", type=float, metavar="P", help="exit with 1 if overall precision is below P")
+    scoring.add_argument("--fail-under-recall", type=float, metavar="R", help="exit with 1 if overall recall is below R")
+    scoring.add_argument(
+        "--max-false-change-rate", type=float, metavar="F", help="exit with 1 if the false-change rate is above F"
+    )
 
     args = parser.parse_args(argv)
     try:
@@ -207,6 +215,14 @@ TESTS_DIR = Path(__file__).resolve().parents[2] / "tests"
 
 
 def _eval(args: argparse.Namespace) -> int:
+    limits = {
+        "min_precision": args.fail_under_precision,
+        "min_recall": args.fail_under_recall,
+        "max_false_change_rate": args.max_false_change_rate,
+    }
+    gated = any(v is not None for v in limits.values())
+    if gated and args.synthetic is None and args.sweep:
+        raise ValueError("the gate scores cases; --sweep alone has none")
     if args.synthetic is None and not args.sweep:
         cases = evaluate.load_cases(args.cases_dir)
     elif args.synthetic is not None:
@@ -215,16 +231,21 @@ def _eval(args: argparse.Namespace) -> int:
     else:
         cases = []
     scores = evaluate.run_cases(cases, _progress)
+    shortfalls = []
     if cases:
+        summary = evaluate.summarize(scores)
         evaluate.write_csv(scores, args.csv)
-        print(evaluate.render_summary(evaluate.summarize(scores)))
+        print(evaluate.render_summary(summary))
         print(evaluate.render_failures(scores), end="")
         print(f"\n{len(scores)} cases written to {args.csv}")
+        shortfalls = evaluate.gate(summary, **limits)
     if args.sweep:
         folders = _generator().generate_sweep(args.cases_dir, args.seed)
         sweep = evaluate.run_cases([evaluate.load_case(f) for f in folders], _progress)
         print(("\n" if cases else "") + evaluate.render_sweep(evaluate.sweep_rows(sweep)), end="")
-    return 0
+    for reason in shortfalls:
+        print(f"diffforge: eval gate: {reason}", file=sys.stderr)
+    return 1 if shortfalls else 0
 
 
 def _generator():

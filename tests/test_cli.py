@@ -1,5 +1,6 @@
 """Command line (spec step 6): init, commit, log, diff; later branch, merge, serve."""
 
+import json
 import os
 import subprocess
 import sys
@@ -358,6 +359,39 @@ def test_eval_scores_an_existing_cases_folder_and_lists_failures(workdir, capsys
     assert "## Failing cases (1)" in out
     assert "- inch (hand)" in out and "not expected: moved(bracket)" in out
     assert (workdir / "eval.csv").is_file()
+
+
+def _rotated_bracket_case(workdir, changes):
+    case = workdir / "cases" / "turn"
+    case.mkdir(parents=True)
+    (case / "a.step").write_bytes(DIFF["base"].read_bytes())
+    (case / "b.step").write_bytes(DIFF["rotated"].read_bytes())
+    (case / "expected.json").write_text(json.dumps({"category": "hand", "changes": changes}))
+
+
+def test_eval_gate_passes_when_the_run_meets_its_limits(workdir, capsys):
+    _rotated_bracket_case(workdir, [{"kind": "moved", "before": "bracket", "after": "bracket"}])
+    gate = ("--fail-under-precision", "1", "--fail-under-recall", "1")
+    code, _, err = _run(capsys, "eval", "cases", *gate)
+    assert code == 0
+    assert "eval gate" not in err
+
+
+def test_eval_gate_exits_with_one_and_says_which_limit_failed(workdir, capsys):
+    # The bracket turned but nothing was expected: precision 0, and the
+    # one zero-change case reported a record.
+    _rotated_bracket_case(workdir, [])
+    code, out, err = _run(capsys, "eval", "cases", "--fail-under-precision", "0.9", "--max-false-change-rate", "0")
+    assert code == 1
+    assert "## Evaluation: 1 cases" in out  # the report is still printed
+    assert "diffforge: eval gate: false-change rate 1.000 is above 0" in err
+    assert "diffforge: eval gate: precision 0.000 is below 0.9" in err
+
+
+def test_eval_gate_needs_cases_to_score(workdir, capsys):
+    code, _, err = _run(capsys, "eval", "cases", "--sweep", "--fail-under-recall", "1")
+    assert code == 1
+    assert "the gate scores cases" in err
 
 
 def test_eval_sweep_prints_the_sweep_table(workdir, capsys, monkeypatch):
