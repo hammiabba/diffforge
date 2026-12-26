@@ -26,6 +26,7 @@ from diffforge.evaluate import (
     Expected,
     Predicted,
     detail_error,
+    gate,
     load_case,
     load_cases,
     problems,
@@ -250,6 +251,43 @@ def test_false_change_rate_counts_zero_change_cases_with_any_record():
     summary = summarize(scores)
     assert (summary.zero_change_cases, summary.false_change_cases) == (2, 1)
     assert summary.false_change_rate == 0.5
+
+
+def _gate_summary():
+    # precision 1/3, recall 1.0, false-change rate 0.5
+    extra = Predicted("moved", "plate", "plate", {"distance_mm": 2.0})
+    return summarize(
+        [
+            score_case("move", "move", [MOVE], [_reported(MOVE, distance_mm=5.0), extra]),
+            score_case("quiet", "reexport", [], []),
+            score_case("noisy", "reexport", [], [Predicted("moved", "cover", "cover", {"distance_mm": 0.01})]),
+        ]
+    )
+
+
+def test_gate_passes_with_no_limits_or_limits_met():
+    summary = _gate_summary()
+    assert gate(summary) == []
+    assert gate(summary, min_precision=1 / 3, min_recall=1.0, max_false_change_rate=0.5) == []
+
+
+def test_gate_lists_every_limit_the_run_falls_short_of():
+    reasons = gate(_gate_summary(), min_precision=0.9, min_recall=1.0, max_false_change_rate=0.0)
+    assert reasons == ["precision 0.333 is below 0.9", "false-change rate 0.500 is above 0"]
+
+
+def test_gate_fails_a_limit_on_a_measure_that_was_not_measured():
+    summary = summarize([score_case("move", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)])])
+    assert gate(summary, min_precision=1.0) == []
+    assert gate(summary, max_false_change_rate=0.0) == ["false-change rate was not measured (limit 0)"]
+
+
+def test_gate_fails_when_a_case_could_not_run():
+    scores = [score_case("move", "move", [MOVE], [_reported(MOVE, distance_mm=5.0)])]
+    scores.append(dataclasses.replace(scores[0], case_id="broken", error="unreadable"))
+    summary = summarize(scores)
+    assert gate(summary) == []
+    assert gate(summary, min_recall=1.0) == ["1 case(s) could not be run"]
 
 
 def test_ambiguity_rate_counts_cases_with_an_ambiguous_record():

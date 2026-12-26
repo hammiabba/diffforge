@@ -431,6 +431,38 @@ def _detail_stats(results: list[DetailResult]) -> tuple[DetailStats, ...]:
     return tuple(out)
 
 
+def gate(
+    summary: Summary,
+    min_precision: float | None = None,
+    min_recall: float | None = None,
+    max_false_change_rate: float | None = None,
+) -> list[str]:
+    """Reasons the run falls short of the given limits; empty if it meets them all.
+
+    A regression gate for CI: the limits are the numbers a known-good run
+    achieved, not targets. A measure that could not be computed (no records
+    reported, no zero-change cases) fails a limit set on it, since the gate
+    can't vouch for what it didn't measure. Cases that could not run fail
+    any gate.
+    """
+    out = []
+    if summary.errors and (min_precision, min_recall, max_false_change_rate) != (None, None, None):
+        out.append(f"{summary.errors} case(s) could not be run")
+    checks = (
+        ("precision", summary.overall.precision, min_precision, False),
+        ("recall", summary.overall.recall, min_recall, False),
+        ("false-change rate", summary.false_change_rate, max_false_change_rate, True),
+    )
+    for name, value, limit, is_max in checks:
+        if limit is None:
+            continue
+        if math.isnan(value):
+            out.append(f"{name} was not measured (limit {limit:g})")
+        elif (value > limit) if is_max else (value < limit):
+            out.append(f"{name} {value:.3f} is {'above' if is_max else 'below'} {limit:g}")
+    return out
+
+
 def _ratio(n: int, d: int) -> float:
     return n / d if d else math.nan
 
