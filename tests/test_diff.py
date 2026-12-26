@@ -211,6 +211,24 @@ def test_swapped_near_duplicates_are_listed_with_both_candidates(repo):
         assert record.detail == {"candidates_before": shims_before, "candidates_after": shims_after}
 
 
+def test_one_of_two_identical_rails_moved_far_is_one_move(repo, tmp_path):
+    # The eval sweep trial that came out as two ambiguous records.
+    frame = BASES["frame"]()
+    rail = frame.part("rail_2")
+    direction = np.array([-0.0506, 0.9201, -0.3885])
+    motion = np.eye(4)
+    motion[:3, 3] = 1000.0 * direction / np.linalg.norm(direction)
+    moved = frame.replace("rail_2", loc=tuple(map(tuple, motion @ np.array(rail.loc))))
+    export(build(frame), tmp_path / "frame.step", "MM")
+    export(build(moved), tmp_path / "frame_rail_moved.step", "MM")
+
+    (record,) = _diff(repo, tmp_path / "frame.step", tmp_path / "frame_rail_moved.step")
+    assert record.kind == "moved"
+    assert record.detail["distance_mm"] == pytest.approx(1000.0, abs=1e-6)
+    by_id = {leaf.instance_id: leaf.name for leaf in leaves(repo, repo.head())}
+    assert by_id[record.after_ref] == "rail_2"
+
+
 # --- the spec's ground-truth demo pair --------------------------------------
 
 

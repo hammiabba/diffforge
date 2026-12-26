@@ -223,10 +223,19 @@ step ends with something runnable and a test.
      `ambiguous` instead of `matched`, if an alternative costs at most
      AMBIGUITY_MARGIN = 0.01 (placeholder) more than the pick. The
      alternatives are swapping partners with another chosen pair, or
-     giving the partner up for an unmatched part. Two instances of the
-     same PartRecord are compared on the position term only, never the
-     name hint, so a pure rename of identical parts is never ambiguous;
-     other pairs use the full formula.
+     giving the partner up for an unmatched part. When every instance in
+     the chosen and the alternative pairs is the same PartRecord, the
+     pairings are compared by total world-centroid displacement in mm
+     instead: ambiguous if the alternative moves the parts at most
+     AMBIGUITY_DISPLACEMENT_MM = 1e-3 mm (placeholder, the move
+     threshold) more in total. The name hint never counts, so a pure
+     rename of identical parts is never ambiguous. Comparing in mm, not
+     as normalized cost, was a fix found by the evaluation: one of two
+     identical rails moved 1000 mm had a pairing 20 mm worse, which
+     divided by the assembly size fell inside AMBIGUITY_MARGIN. Other
+     alternatives use the full formula against AMBIGUITY_MARGIN, with
+     any leg between two instances of the same PartRecord costed on the
+     position term only.
    - Part A (built): matched, removed, added and ambiguous pairs, with
      the tests below except the demo pair and the classification
      records, which are part B.

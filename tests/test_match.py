@@ -237,6 +237,34 @@ def test_two_equally_good_candidates_are_ambiguous():
     assert len(result.ambiguous) == 1 and len(result.added) == 1
 
 
+def test_large_move_of_one_identical_instance_is_not_ambiguous():
+    # Two identical rails 200 mm apart; one moves 1000 mm (the eval sweep
+    # trial that came out ambiguous). Pairing it the other way round moves
+    # the parts about 1019.8 mm in total instead of 1000 mm: a 20 mm
+    # difference, which the normalized cost had shrunk below its margin.
+    shape = _shape(FILES["l_bracket"])
+    direction = np.array([-0.0506, 0.9201, -0.3885])
+    moved = np.array([0.0, -100.0, 0.0]) + 1000.0 * direction / np.linalg.norm(direction)
+    before = [_leaf("rail_1", (0, 100, 0), shape, "rail", 0), _leaf("rail_2", (0, -100, 0), shape, "rail", 1)]
+    after = [_leaf("rail_1", (0, 100, 0), shape, "rail", 10), _leaf("rail_2", tuple(moved), shape, "rail", 11)]
+    result = match(before, after)
+    assert {(p.before, p.after) for p in result.matched} == {(0, 10), (1, 11)}
+    assert result.ambiguous == ()
+
+
+def test_identical_instances_with_equal_total_displacement_are_ambiguous():
+    # Two identical parts turned 90 degrees about their midpoint: either
+    # pairing moves them the same total distance, so neither is trusted.
+    shape = _shape(FILES["l_bracket"])
+    before = [_leaf("a", (10, 0, 0), shape, "same", 0), _leaf("b", (-10, 0, 0), shape, "same", 1)]
+    after = [_leaf("a", (0, 10, 0), shape, "same", 10), _leaf("b", (0, -10, 0), shape, "same", 11)]
+    result = match(before, after)
+    assert result.matched == ()
+    assert len(result.ambiguous) == 2
+    for p in result.ambiguous:
+        assert len(p.other_after) == 1 and len(p.other_before) == 1
+
+
 def test_clear_pick_is_not_ambiguous(repo):
     result, *_ = _match_files(repo, CASES["base"], CASES["bolts_reordered"])
     assert result.ambiguous == ()

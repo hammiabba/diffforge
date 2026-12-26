@@ -39,6 +39,15 @@ MAX_PAIR_COST = 0.6
 # stacked shims that differ by 1% costs 0.0006 more or less than keeping
 # them, while the same swap compared against an unchanged copy costs 0.025.
 AMBIGUITY_MARGIN = 0.01
+# Instances of the same PartRecord can only be told apart by position, so
+# for them a pairing is ambiguous when another pairing's total world-centroid
+# displacement is at most this many mm more. Compared in mm, not as a
+# normalized cost: dividing by the assembly size made a 20 mm difference
+# between pairings of a rail moved 1000 mm look like a tie. Placeholder
+# until calibration, set to the move threshold (diff.MOVE_TOL_MM): pairings
+# whose totals differ by less than the smallest reported move can't be told
+# apart.
+AMBIGUITY_DISPLACEMENT_MM = 1e-3
 # Stands in for "never pair these" in the padded matrix; scipy needs a
 # finite value.
 FORBIDDEN = 1e9
@@ -125,7 +134,7 @@ def match(before: list[Leaf], after: list[Leaf]) -> MatchResult:
 def _ambiguous(
     pairs: list[Pair], removed: list[Leaf], added: list[Leaf], before: list[Leaf], after: list[Leaf], size: float
 ) -> dict[int, tuple[set[int], set[int]]]:
-    """Pairs whose pick is within AMBIGUITY_MARGIN of an alternative.
+    """Pairs whose pick is within a near-tie of an alternative.
 
     Returns {pair index: (other after-instances, other before-instances)}
     that could take the pair's place.
@@ -136,9 +145,13 @@ def _ambiguous(
       removed. The dummy costs are the same either way, so only the pair
       costs differ.
 
-    Two instances of the same PartRecord are compared on displacement only,
-    as in _match_identical: a name hint must never make a pure rename of
-    identical parts look ambiguous.
+    When every instance in the chosen and the alternative pairs is the same
+    PartRecord, the pairings are compared by total displacement in mm
+    against AMBIGUITY_DISPLACEMENT_MM, as _match_identical chose them; a
+    name hint must never make a pure rename of identical parts look
+    ambiguous. Otherwise they are compared by pair cost against
+    AMBIGUITY_MARGIN, with any leg between two instances of the same
+    PartRecord costed on position only.
     """
     leaf_before = {b.instance_id: b for b in before}
     leaf_after = {a.instance_id: a for a in after}
@@ -148,6 +161,15 @@ def _ambiguous(
         if x.part_ref == y.part_ref:
             return W_POSITION * min(1.0, _distance(x, y) / size)
         return pair_cost(x, y, size)
+
+    def near_tie(chosen: list[tuple[int, int]], alternative: list[tuple[int, int]]) -> bool:
+        legs = chosen + alternative
+        refs = {leaf_before[b].part_ref for b, _ in legs} | {leaf_after[a].part_ref for _, a in legs}
+        if len(refs) == 1:
+            moved = lambda pairs: sum(_distance(leaf_before[b], leaf_after[a]) for b, a in pairs)  # noqa: E731
+            return moved(alternative) - moved(chosen) <= AMBIGUITY_DISPLACEMENT_MM
+        total = lambda pairs: sum(cost(b, a) for b, a in pairs)  # noqa: E731
+        return total(alternative) - total(chosen) <= AMBIGUITY_MARGIN
 
     unsure: dict[int, tuple[set[int], set[int]]] = {}
 
@@ -159,17 +181,17 @@ def _ambiguous(
             befores.add(other_before)
 
     for i, p in enumerate(pairs):
-        chosen = cost(p.before, p.after)
+        chosen = [(p.before, p.after)]
         for j in range(i + 1, len(pairs)):
             q = pairs[j]
-            if cost(p.before, q.after) + cost(q.before, p.after) - (chosen + cost(q.before, q.after)) <= AMBIGUITY_MARGIN:
+            if near_tie(chosen + [(q.before, q.after)], [(p.before, q.after), (q.before, p.after)]):
                 flag(i, other_after=q.after, other_before=q.before)
                 flag(j, other_after=p.after, other_before=p.before)
         for a in added:
-            if cost(p.before, a.instance_id) - chosen <= AMBIGUITY_MARGIN:
+            if near_tie(chosen, [(p.before, a.instance_id)]):
                 flag(i, other_after=a.instance_id)
         for b in removed:
-            if cost(b.instance_id, p.after) - chosen <= AMBIGUITY_MARGIN:
+            if near_tie(chosen, [(b.instance_id, p.after)]):
                 flag(i, other_before=b.instance_id)
     return unsure
 
